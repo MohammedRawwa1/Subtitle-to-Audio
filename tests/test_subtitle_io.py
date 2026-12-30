@@ -208,7 +208,9 @@ def test_normalize_text_expand_off_keeps_symbols():
 
 def test_ass_escapes_only_applied_for_ass():
     assert S.normalize_text("C:\\new", ass_escapes=False) == "C:\\new"
-    assert S.normalize_text("C:\\new", ass_escapes=True) == "C: ew"
+    # An ASS escape must not eat a Windows path that merely contains a backslash.
+    assert S.normalize_text("C:\\new", ass_escapes=True) == "C:\\new"
+    assert S.normalize_text("Hello\\Nworld", ass_escapes=True) == "Hello world"
 
 
 def test_normalize_disabled_keeps_raw_text(tmp_path):

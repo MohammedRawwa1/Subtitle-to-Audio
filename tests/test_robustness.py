@@ -426,21 +426,20 @@ def test_cache_invalidate_forgets_one_entry(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("export_ok", "strict", "strict_passed", "cache_removed"),
+    ("export_ok", "strict", "strict_passed"),
     [
-        (True, False, True, True),
-        (True, True, True, True),
-        (True, True, False, False),
-        (False, False, False, False),
+        (True, False, True),
+        (True, True, True),
+        (True, True, False),
+        (False, False, False),
     ],
 )
-def test_cache_directory_is_removed_only_after_successful_delivery(
+def test_cache_directory_is_kept_for_reuse_after_a_run(
     tmp_path,
     monkeypatch,
     export_ok,
     strict,
     strict_passed,
-    cache_removed,
 ):
     cache_dir = tmp_path / "cache"
     audio = (
@@ -508,7 +507,7 @@ def test_cache_directory_is_removed_only_after_successful_delivery(
 
     assert report["export_ok"] is export_ok
     assert report["strict"]["passed"] is strict_passed
-    assert not cache_dir.exists() if cache_removed else cache_dir.exists()
+    assert cache_dir.exists()  # rendered lines stay cached for the next run
 
 
 # ------------------------------------------------------------------ fault isolation

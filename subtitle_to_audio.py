@@ -62,6 +62,7 @@ EVERY CHOICE IS A FLAG -- pick what you want, ignore the rest
     --piper-noise-w FLOAT                   piper rhythm noise; 0 = repeatable line lengths
     --deterministic                         reproducible renders (piper duration noise off)
     --edge-proxy URL                        proxy for the online engine
+    --pitch "+0Hz" --volume "+0%"            edge_tts prosody offsets
 
   TIMING (the point of the tool)
     --overflow {cut,bleed,compress}         a line too long for its window: trim / run past / squash
@@ -171,7 +172,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="TTS engine; auto tries edge_tts, then piper, then pyttsx3",
     )
     voices.add_argument(
-        "--voice", default=EDGE_VOICE_DEFAULT, help=f"edge_tts voice ShortName (default: {EDGE_VOICE_DEFAULT})"
+        "--voice",
+        default=None,
+        help=(
+            "edge_tts voice ShortName; default: pick automatically from the "
+            f"subtitle language and gender (English fallback: {EDGE_VOICE_DEFAULT})"
+        ),
     )
     voices.add_argument("--piper-model", help="path to a piper .onnx voice (default: $PIPER_MODEL or models/*.onnx)")
     voices.add_argument(
@@ -188,6 +194,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--edge-proxy",
         help="proxy URL for the online engine, for networks Microsoft refuses (else $EDGE_TTS_PROXY / $HTTPS_PROXY)",
     )
+    voices.add_argument("--pitch", default="+0Hz", help="edge_tts pitch offset, e.g. -5Hz (default: +0Hz)")
+    voices.add_argument("--volume", default="+0%", help="edge_tts volume offset, e.g. -10%% (default: +0%%)")
     voices.add_argument(
         "--deterministic",
         action="store_true",
@@ -451,6 +459,8 @@ async def _run(args, path, lexicon, speaker_voices):
         engine_retries=args.tts_retries,
         piper_model=args.piper_model,
         edge_proxy=args.edge_proxy,
+        pitch=args.pitch,
+        volume=args.volume,
         piper_noise=args.piper_noise,
         piper_noise_w=args.piper_noise_w,
         deterministic=args.deterministic,

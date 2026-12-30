@@ -35,6 +35,7 @@ __all__ = [
     "normalize_text",
     "parse_timestamp_ms",
     "detect_format",
+    "apply_lexicon",
 ]
 
 # ---------------------------------------------------------------- timestamps
@@ -49,46 +50,62 @@ _ARROW = re.compile(r"\s*(?:-->|->|\u2192|\u2013>|\u2014>)\s*")
 _ARROW_HINT = re.compile(r"-->|->|\u2192")
 
 # HH:MM:SS,mmm  |  MM:SS.mmm  |  H:MM:SS.cc (ASS centiseconds)  |  extra precision
-_TS = re.compile(
-    r"(?:(?P<h>\d{1,3}):)?(?P<m>\d{1,3}):(?P<s>\d{1,2})"
-    r"(?:(?P<sep>[,.])(?P<frac>\d{1,6}))?"
+_TS_CORE = (
+    r"(?:(?P<h>\d{1,3}):)?(?P<m>\d{1,2}):(?P<s>\d{1,2})"
+    r"(?:[.,](?P<frac>\d{1,6})(?:\.(?P<extra>\d+))?)?"
 )
+_TS = re.compile(_TS_CORE)
+_TS_FULL = re.compile(rf"^\s*{_TS_CORE}\s*$")
+_TS_TOKEN = r"(?:\d{1,3}:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,6}(?:\.\d+)?)?"
+_TS_LEADING = re.compile(rf"^\s*(?P<ts>{_TS_TOKEN})")
+_TS_ANY = re.compile(_TS_TOKEN)
 
 
 def parse_timestamp_ms(token: str) -> int | None:
-    """Parse one timestamp token to milliseconds, or None if there is none.
+    """Parse one whole timestamp token to milliseconds, or None if invalid.
 
-    Tolerates a missing hour field, a comma or a dot separator, a missing
-    millisecond field, ASS centiseconds (``0:00:01.50`` == 1500 ms) and extra
-    fractional precision (anything past 3 digits is dropped).
+    The token must be a timestamp and nothing else (apart from whitespace), so
+    garbage around a stamp cannot silently turn into a valid cue time. Minutes
+    and seconds must be in range. Tolerates a missing hour field, a comma or a
+    dot separator, a missing millisecond field, ASS centiseconds
+    (``0:00:01.50`` == 1500 ms) and extra fractional precision (anything past
+    3 digits is dropped).
     """
     if not token:
         return None
-    token = token.translate(_DIGIT_TRANS)
-    m = _TS.search(token)
+    translated = str(token).translate(_DIGIT_TRANS)
+    m = _TS_FULL.match(translated)
     if not m:
         return None
     hours = int(m.group("h") or 0)
     minutes = int(m.group("m"))
     seconds = int(m.group("s"))
-    frac = m.group("frac") or "0"
-    millis = int((frac + "000")[:3])
+    if minutes > 59 or seconds > 59:
+        return None
+    frac = m.group("frac") or ""
+    millis = int((frac + "000")[:3]) if frac else 0
     return ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis
 
 
 def _parse_timestamp_pair(line: str) -> tuple[int | None, int | None]:
-    """Split a subtitle timing line into (start_ms, end_ms)."""
+    """Split a subtitle timing line into (start_ms, end_ms).
+
+    WebVTT cue settings may follow the end timestamp, so the end side accepts
+    trailing text after a valid timestamp prefix. The start side must be a
+    whole timestamp.
+    """
     line = line.translate(_DIGIT_TRANS)
     parts = _ARROW.split(line, maxsplit=1)
     if len(parts) != 2:
         return None, None
-    start = parse_timestamp_ms(parts[0])
-    end = parse_timestamp_ms(parts[1])
+    start = parse_timestamp_ms(parts[0].strip())
+    end_match = _TS_LEADING.match(parts[1])
+    end = parse_timestamp_ms(end_match.group("ts")) if end_match else None
     return start, end
 
 
 def _looks_like_timing(line: str) -> bool:
-    return bool(_ARROW_HINT.search(line)) and bool(_TS.search(line.translate(_DIGIT_TRANS)))
+    return bool(_ARROW_HINT.search(line)) and bool(_TS_ANY.search(line.translate(_DIGIT_TRANS)))
 
 
 # ------------------------------------------------------------------- formats
@@ -114,16 +131,32 @@ def detect_format(path: str, text: str = "") -> str:
 
 @dataclass
 class Cue:
-    """One subtitle cue with the text already normalized for speech."""
+    """One subtitle cue with original text preserved and a separate speech form.
+
+    ``raw_text`` is the text exactly as it appeared in the subtitle file.
+    ``text`` is the display/normalized text. ``speech`` is the spoken form
+    (normalized text plus pronunciation overrides), so a lexicon can never
+    change the original subtitle text.
+    """
 
     index: int
     start_ms: int
     end_ms: int
     text: str
+    raw_text: str = ""
+    speech: str = ""
 
     @property
     def duration_ms(self) -> int:
         return self.end_ms - self.start_ms
+
+    @property
+    def original(self) -> str:
+        return self.raw_text if self.raw_text else self.text
+
+    @property
+    def spoken(self) -> str:
+        return self.speech if self.speech else self.text
 
 
 @dataclass
@@ -133,10 +166,13 @@ class LoadResult:
     encoding: str = "utf-8"
     repairs: list[str] = field(default_factory=list)
     path: str = ""
+    gaps: list[tuple[int, int, int]] = field(default_factory=list)
+    overlaps: list[tuple[int, int, int]] = field(default_factory=list)
+    out_of_order: int = 0
 
     @property
     def total_duration_ms(self) -> int:
-        return self.cues[-1].end_ms if self.cues else 0
+        return max((c.end_ms for c in self.cues), default=0)
 
 
 def _read_text(path: str, repairs: list[str]) -> tuple[str, str]:
@@ -230,24 +266,63 @@ def _parse_vtt(text: str, repairs: list[str]) -> list[tuple[int, int, list[str]]
 
 
 _ASS_PREFIX = re.compile(r"^\s*dialogue\s*:", re.I)
+_ASS_SECTION = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+_ASS_DEFAULT_FORMAT = ["layer", "start", "end", "style", "name", "marginl", "marginr", "marginv", "effect", "text"]
 
 
 def _parse_ass(text: str, repairs: list[str]) -> list[tuple[int, int, list[str]]]:
+    """Parse ASS/SSA Dialogue lines using the Events section's Format field order."""
     raw: list[tuple[int, int, list[str]]] = []
+    fields = list(_ASS_DEFAULT_FORMAT)
+    in_events = False
+
     for line in text.split("\n"):
+        section = _ASS_SECTION.match(line)
+        if section:
+            in_events = section.group(1).strip().lower() == "events"
+            if in_events:
+                fields = list(_ASS_DEFAULT_FORMAT)
+            continue
+        if not in_events:
+            continue
+
+        stripped = line.strip()
+        if stripped.lower().startswith("format:"):
+            declared = [part.strip().lower() for part in stripped.split(":", 1)[1].split(",")]
+            if all(name in declared for name in ("start", "end", "text")):
+                fields = declared
+            else:
+                repairs.append(f"ignored an ASS Format line missing Start/End/Text: {stripped[:60]!r}")
+            continue
+
         if not _ASS_PREFIX.match(line):
             continue
-        parts = line.split(",", 9)
-        if len(parts) < 10:
+        body_line = _ASS_PREFIX.sub("", line, count=1).strip()
+        raw_parts = body_line.split(",")
+        count = len(fields)
+        if len(raw_parts) < count:
             repairs.append("dropped a malformed ASS Dialogue line")
             continue
-        start = parse_timestamp_ms(parts[1])
-        end = parse_timestamp_ms(parts[2])
-        if start is None or end is None:
-            repairs.append(f"dropped an unreadable ASS timing: {parts[:3]!r}")
+        text_index = fields.index("text")
+        if text_index == count - 1:
+            parts = body_line.split(",", count - 1)
+        elif len(raw_parts) > count:
+            extra = len(raw_parts) - count
+            parts = [",".join(raw_parts[: text_index + 1 + extra])] + raw_parts[text_index + 1 + extra :]
+        else:
+            parts = raw_parts
+        if len(parts) < count:
+            repairs.append("dropped a malformed ASS Dialogue line")
             continue
-        body = parts[9].replace("\\N", "\n").replace("\\n", "\n").replace("\\h", " ")
-        raw.append((start, end, [body]))
+        values = {name: parts[i].strip() for i, name in enumerate(fields)}
+        start = parse_timestamp_ms(values.get("start", ""))
+        end = parse_timestamp_ms(values.get("end", ""))
+        if start is None or end is None:
+            repairs.append(f"dropped an unreadable ASS timing: {values.get('start')!r}, {values.get('end')!r}")
+            continue
+        # Keep the raw text exact (including \N escapes); normalize_text handles
+        # escapes safely later, without damaging Windows paths.
+        raw.append((start, end, [values.get("text", "")]))
     return raw
 
 
@@ -259,8 +334,47 @@ _TAG = re.compile(
     re.I,
 )
 _BR_RE = re.compile(r"<\s*br\s*/?\s*>", re.I)
-_BRACE = re.compile(r"\{[^}]+\}")  # ASS override blocks: {\an8}, {\i1}, {Y:i}
+# Only ASS override blocks ({...} whose content starts with a backslash or is a
+# legacy tag like {Y:i}); literal braces in prose/code/JSON must survive.
+_BRACE = re.compile(r"\{\\[^}]*\}|\{[A-Za-z]+:[^}]*\}")
 _WS = re.compile(r"[ \t\u00a0\u202f]+")
+
+# Protected spans for text normalization: URLs, emails, paths and dotted tokens
+# must not be split or re-spaced. Placeholders use private-use characters.
+_PLACEHOLDER_RE = re.compile("\ue000(\\d+)\ue001")
+_URL_RE = re.compile(r"\b(?:https?|ftp|file)://[^\s<>\"']+", re.I)
+_WWW_RE = re.compile(r"\bwww\.[^\s<>\"']+", re.I)
+_EMAIL_RE = re.compile(r"\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b")
+_WIN_PATH_RE = re.compile(r"(?<![\w])[A-Za-z]:\\[^\s]*")
+_UNC_PATH_RE = re.compile(r"\\\\[^\s]+")
+_UNIX_PATH_RE = re.compile(r"(?<![\w])/(?:[\w.-]+)(?:/[\w.-]*)*")
+_DOTTED_RE = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+(?![\w-])")
+
+
+def _stash(text: str, pattern, store: list[str]) -> str:
+    def repl(match):
+        store.append(match.group(0))
+        return f"\ue000{len(store) - 1}\ue001"
+
+    return pattern.sub(repl, text)
+
+
+def _restore(text: str, store: list[str]) -> str:
+    def repl(match):
+        index = int(match.group(1))
+        return store[index] if 0 <= index < len(store) else match.group(0)
+
+    return _PLACEHOLDER_RE.sub(repl, text)
+
+
+def _replace_ass_escapes(text: str) -> str:
+    """Replace ASS line/space escapes without touching Windows paths."""
+    store: list[str] = []
+    out = _stash(text, _WIN_PATH_RE, store)
+    out = _stash(out, _UNC_PATH_RE, store)
+    out = out.replace("\\N", " ").replace("\\n", " ").replace("\\h", " ")
+    return _restore(out, store)
+
 
 _ABBREV = (
     (re.compile(r"\bMr\.", re.I), "Mister"),
@@ -282,33 +396,46 @@ def _expand_text(text: str) -> str:
     """Text normalization: the things TTS engines read badly.
 
     Conservative on purpose -- digits are left alone because modern engines read
-    them well, while symbols, dashes and hashtags are not.
+    them well, while symbols, dashes and hashtags are not. URLs, email
+    addresses, file paths and dotted tokens are protected so punctuation
+    clean-up can never split them.
     """
-    text = text.replace("\u2019", "'").replace("\u2018", "'")
-    text = text.replace("\u201c", '"').replace("\u201d", '"')
+    store: list[str] = []
+    out = _stash(text, _URL_RE, store)
+    out = _stash(out, _WWW_RE, store)
+    out = _stash(out, _EMAIL_RE, store)
+    out = _stash(out, _WIN_PATH_RE, store)
+    out = _stash(out, _UNC_PATH_RE, store)
+    out = _stash(out, _UNIX_PATH_RE, store)
+
+    out = out.replace("\u2019", "'").replace("\u2018", "'")
+    out = out.replace("\u201c", '"').replace("\u201d", '"')
+    # Expand dotted abbreviations before dotted tokens are protected.
+    for pattern, replacement in _ABBREV:
+        out = pattern.sub(replacement, out)
+    out = _stash(out, _DOTTED_RE, store)
+
     # Em/en dash and ellipsis are pauses, not words.
-    text = re.sub(r"\s*[\u2014\u2013]\s*", ", ", text)
-    text = re.sub(r"\s*\u2026\s*", ", ", text)
-    text = text.replace("&", " and ")
-    text = re.sub(r"#(\w[\w-]*)", r"hashtag \1", text)
-    text = re.sub(r"(\d)\s*%", r"\1 percent", text)
-    text = re.sub(r"(\d)\s*\+\s*(?=\d)", r"\1 plus ", text)
-    text = re.sub(r"\bC\+\+", "C plus plus", text)
+    out = re.sub(r"\s*[\u2014\u2013]\s*", ", ", out)
+    out = re.sub(r"\s*\u2026\s*", ", ", out)
+    out = out.replace("&", " and ")
+    out = re.sub(r"#(\w[\w-]*)", r"hashtag \1", out)
+    out = re.sub(r"(\d)\s*%", r"\1 percent", out)
+    out = re.sub(r"(\d)\s*\+\s*(?=\d)", r"\1 plus ", out)
+    out = re.sub(r"\bC\+\+", "C plus plus", out)
     for symbol, word in _CURRENCY:
-        text = re.sub(
+        out = re.sub(
             re.escape(symbol) + r"\s*(\d[\d.,]*)",
             lambda m, w=word: f"{m.group(1)} {w}",
-            text,
+            out,
         )
-    for pattern, replacement in _ABBREV:
-        text = re.sub(pattern, replacement, text)
-    text = re.sub(r"(,\s*){2,}", ", ", text)
-    text = re.sub(r"^[-\u2013\u2014]\s+", "", text)  # leading dialogue dash
-    # Tidy punctuation spacing without touching paths/URLs: no space is added
-    # before a backslash or a slash, so "C:\new" and "http://x" stay intact.
-    text = re.sub(r"\s+([,.;!?])", r"\1", text)
-    text = re.sub(r"([,.;!?])(?=[^\s\d\\/])", r"\1 ", text)
-    return text
+    out = re.sub(r"(,\s*){2,}", ", ", out)
+    out = re.sub(r"^[-\u2013\u2014]\s+", "", out)  # leading dialogue dash
+    # Tidy punctuation spacing without splitting repeated punctuation ("NOW!!")
+    # or touching protected tokens.
+    out = re.sub(r"\s+([,.;!?])", r"\1", out)
+    out = re.sub(r"([,.;!?])(?=[^\s\d\\/.,;!?])", r"\1 ", out)
+    return _restore(out, store)
 
 
 def apply_lexicon(text: str, lexicon: dict | None) -> str:
@@ -337,7 +464,7 @@ def normalize_text(text: str, *, expand: bool = True, ass_escapes: bool = False)
 
     Strips markup/override tags and HTML entities, flattens line breaks, then
     (unless ``expand=False``) expands the symbols and abbreviations TTS engines
-    mispronounce.
+    mispronounce. Original text is kept by the loader in ``Cue.raw_text``.
     """
     if not text:
         return ""
@@ -345,7 +472,7 @@ def normalize_text(text: str, *, expand: bool = True, ass_escapes: bool = False)
     out = _BR_RE.sub(" ", out)
     out = _TAG.sub("", out)
     if ass_escapes:
-        out = out.replace("\\N", " ").replace("\\n", " ").replace("\\h", " ")
+        out = _replace_ass_escapes(out)
     out = html.unescape(out)
     if expand:
         out = _expand_text(out)
@@ -380,6 +507,7 @@ def load_subtitles(path: str, *, normalize: bool = True, expand: bool = True) ->
     ass_escapes = fmt == "ass"
     cues: list[Cue] = []
     for start, end, body in raw:
+        raw_body = "\n".join(body)
         joined = " ".join(body)
         if start > end:
             repairs.append(f"swapped a reversed cue ({start} > {end})")
@@ -387,16 +515,52 @@ def load_subtitles(path: str, *, normalize: bool = True, expand: bool = True) ->
         if end <= start:
             repairs.append("dropped a cue with zero length")
             continue
-        cue_text = normalize_text(joined, expand=expand, ass_escapes=ass_escapes) if normalize else joined.strip()
+        if normalize:
+            cue_text = normalize_text(joined, expand=expand, ass_escapes=ass_escapes)
+        else:
+            cue_text = joined.strip()
         if not cue_text:
             repairs.append("dropped a cue with no text")
             continue
-        cues.append(Cue(index=len(cues) + 1, start_ms=int(start), end_ms=int(end), text=cue_text))
+        cues.append(
+            Cue(
+                index=len(cues) + 1,
+                start_ms=int(start),
+                end_ms=int(end),
+                text=cue_text,
+                raw_text=raw_body.strip(),
+                speech=cue_text,
+            )
+        )
 
     if not cues:
         raise ValueError(f"no usable subtitle cues found in {path}")
 
-    return LoadResult(cues=cues, fmt=fmt, encoding=encoding, repairs=repairs, path=path)
+    out_of_order = sum(1 for a, b in zip(cues, cues[1:], strict=False) if b.start_ms < a.start_ms)
+    if out_of_order:
+        cues.sort(key=lambda cue: (cue.start_ms, cue.end_ms))
+        for position, cue in enumerate(cues, 1):
+            cue.index = position
+        repairs.append(f"reordered {out_of_order} out-of-order cue boundary(ies)")
+
+    gaps: list[tuple[int, int, int]] = []
+    overlaps: list[tuple[int, int, int]] = []
+    for left, right in zip(cues, cues[1:], strict=False):
+        if right.start_ms < left.end_ms:
+            overlaps.append((left.index, right.index, left.end_ms - right.start_ms))
+        elif right.start_ms > left.end_ms:
+            gaps.append((left.index, right.index, right.start_ms - left.end_ms))
+
+    return LoadResult(
+        cues=cues,
+        fmt=fmt,
+        encoding=encoding,
+        repairs=repairs,
+        path=path,
+        gaps=gaps,
+        overlaps=overlaps,
+        out_of_order=out_of_order,
+    )
 
 
 def _parse_via_pysubparser(path: str, fmt: str, repairs: list[str]) -> list[tuple[int, int, list[str]]]:

@@ -147,3 +147,8 @@ models/*
 # Scratch space
 .tmp_smoke/
 .tmpchk/
+
+# Nested bot repositories (each has its own Git repo)
+forward-list-project/
+tg_book_index_search/
+tg-index-search-bot/

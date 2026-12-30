@@ -35,6 +35,7 @@ from pipeline_core import (
     CUT_EPSILON_MS,
     apply_overlap_policy,
     build_units,
+    check_cue_coverage,
     decide_overflow,
     format_timestamp,
     solve_rate,
@@ -54,6 +55,7 @@ from tts_engines import (
     parse_rate_pct,
     pick_auto_voice,
 )
+from voice_metrics import clipped_percent
 
 __all__ = ["generate_audio", "measure_alignment", "AUTO_SPEAKER_POOL", "POSITION_TOLERANCE_MS"]
 
@@ -66,6 +68,7 @@ AUTO_SPEAKER_POOL = {
 }
 
 POSITION_TOLERANCE_MS = 150
+CLIPPING_WARN_PCT = 0.05  # percent of samples in full-scale runs that signals distortion
 
 
 def measure_alignment(
@@ -241,6 +244,8 @@ async def generate_audio(
     engine_retries: int = 2,
     piper_model: str = None,
     edge_proxy: str = None,
+    pitch: str = "+0Hz",
+    volume: str = "+0%",
     piper_noise: float = None,
     piper_noise_w: float = None,
     deterministic: bool = False,
@@ -328,14 +333,24 @@ async def generate_audio(
         print(f"Preview: speaking the first {len(loaded.cues)} cue(s) so this can be checked in seconds")
 
     if lexicon:
+        # Apply pronunciation overrides to the speech form only. The original
+        # subtitle text (Cue.raw_text) and normalized display text (Cue.text)
+        # stay untouched.
         for cue in loaded.cues:
-            cue.text = apply_lexicon(cue.text, lexicon)
+            cue.speech = apply_lexicon(cue.speech or cue.text, lexicon)
         print(f"Pronunciation overrides applied: {len(lexicon)} entries")
 
     total_duration_ms = loaded.total_duration_ms
     print(f"Found {len(loaded.cues)} subtitle cues read as .{loaded.fmt} ({loaded.encoding})")
     for note in loaded.repairs:
         print(f"  repaired: {note}")
+    if loaded.overlaps:
+        print(f"  timeline: {len(loaded.overlaps)} overlapping cue pair(s)")
+    if loaded.gaps:
+        longest = max(gap[2] for gap in loaded.gaps)
+        print(f"  timeline: {len(loaded.gaps)} gap(s), longest {longest} ms")
+    if loaded.out_of_order:
+        print(f"  timeline: {loaded.out_of_order} out-of-order cue boundary(ies) reordered")
 
     # Pick the offline voice by the subtitles' writing system, so a voice installed for
     # one language cannot silently read another language's file.
@@ -355,6 +370,8 @@ async def generate_audio(
             base_wpm=pyttsx3_rate_wpm,
             max_wpm=max_pyttsx3_wpm,
             edge_proxy=edge_proxy,
+            edge_pitch=pitch,
+            edge_volume=volume,
             piper_noise=piper_noise,
             piper_noise_w=piper_noise_w,
         )
@@ -401,14 +418,31 @@ async def generate_audio(
     if not units:
         print("Nothing to speak: these subtitles produced no render units")
         return None
+    coverage = check_cue_coverage(loaded.cues, units)
+    if not coverage["complete"]:
+        print(
+            "  warning: cue coverage is incomplete: "
+            f"missing={coverage['missing']} duplicates={coverage['duplicates']} extra={coverage['extra']}"
+        )
     stitched_groups = sum(1 for u in units if u.stitched)
     if stitched_groups:
         print(f"Stitched {stitched_groups} multi-cue sentence(s) into a single phrase")
     print(f"Render units: {len(units)}")
 
-    voices = _speaker_voice_map(
-        units, chain[0].name, voice, speaker_voices or {}, auto_speakers, piper_models=piper_models or ()
-    )
+    # One stable speaker -> voice map per engine, so a mid-run fallback keeps
+    # every speaker's voice consistent instead of reusing another engine's hint.
+    speaker_maps = {
+        engine_obj.name: _speaker_voice_map(
+            units,
+            engine_obj.name,
+            voice,
+            speaker_voices or {},
+            auto_speakers,
+            piper_models=piper_models or (),
+        )
+        for engine_obj in chain
+    }
+    voices = speaker_maps[chain[0].name]
     piper_model = default_piper or piper_model
     for name, hint in voices.items():
         print(f"  speaker {name} -> {hint or chain[0].name + ' default'}")
@@ -433,13 +467,14 @@ async def generate_audio(
     active_renders = {e.name: 0 for e in chain}
 
     async def render_unit(index: int, unit):
-        hint = voices.get(unit.speaker) if unit.speaker else voice
-        if hint == "__gender__":
-            hint = None  # pyttsx3 picks its voice from the gender hint alone
         async with semaphore:
             try:
                 for engine_obj in chain:
                     engine_name = engine_obj.name
+                    mapping = speaker_maps.get(engine_name, voices)
+                    hint = mapping.get(unit.speaker) if unit.speaker else voice
+                    if hint == "__gender__":
+                        hint = None  # pyttsx3 picks its voice from the gender hint alone
                     async with engine_condition:
                         if engine_name in disabled:
                             if engine_obj.needs_network:
@@ -570,6 +605,7 @@ async def generate_audio(
                 overlap_trimmed = int(round(speech_ms - unit.limit_ms))
                 audio, speech_ms = audio[: unit.limit_ms], unit.limit_ms
 
+            clipped_pct = clipped_percent(audio)
             output = output.overlay(audio, position=int(start_ms))
 
             fit_ratio = (speech_ms / window_ms) if window_ms else 0.0
@@ -596,6 +632,8 @@ async def generate_audio(
                 tags.append(overlap_tags[i])
             if result["cached"]:
                 tags.append("cached")
+            if clipped_pct >= CLIPPING_WARN_PCT:
+                tags.append("CLIPPING")
             tag = (" " + " ".join(tags)) if tags else ""
 
             rate_label = f"{result['speed']:.2f}x"
@@ -625,9 +663,11 @@ async def generate_audio(
                     "bleed_ms": bled,
                     "overlap_trim_ms": overlap_trimmed,
                     "stitched": unit.stitched,
+                    "clipped_pct": clipped_pct,
+                    "raw_texts": [getattr(c, "raw_text", "") or c.text for c in unit.cues],
+                    "spoken_text": unit.speak,
                 }
             )
-
     if len(output) < total_duration_ms:
         output = output + AudioSegment.silent(duration=total_duration_ms - len(output))
 
@@ -694,6 +734,8 @@ async def generate_audio(
         piper_noise=piper_noise,
         piper_noise_w=piper_noise_w,
         byte_identical=byte_identical,
+        pitch=pitch,
+        volume=volume,
     )
     _print_report(report)
     if report_path:
@@ -702,14 +744,8 @@ async def generate_audio(
             print(f"  report              : {report_path}")
         except OSError as e:
             print(f"  (could not write report: {e})")
-    delivered = report["export_ok"] and os.path.exists(output_path)
-    strict_passed = not strict or report["strict"]["passed"]
-    if delivered and strict_passed and cache_store.enabled:
-        try:
-            if cache_store.remove_directory():
-                print(f"Render cache removed: {cache_store.directory}")
-        except OSError as e:
-            print(f"Warning: delivered audio, but could not remove render cache {cache_store.directory}: {e}")
+    if cache_store.enabled:
+        print(f"Render cache kept: {cache_store.directory}")
     print("=" * 64)
     return report
 
@@ -758,12 +794,40 @@ def _build_report(
     piper_noise=None,
     piper_noise_w=None,
     byte_identical=False,
+    pitch="+0Hz",
+    volume="+0%",
 ) -> dict:
     fits = [r["fit"] for r in records] or [0.0]
     cuts = [(r["unit"], r["cut_ms"]) for r in records if r["cut_ms"]]
     bleeds = [(r["unit"], r["bleed_ms"]) for r in records if r["bleed_ms"]]
     overlap_trims = [(r["unit"], r["overlap_trim_ms"]) for r in records if r["overlap_trim_ms"]]
     silent_units = [(r["unit"], r["voice"]) for r in records if r["silent"]]
+    clipped_units = [
+        (r["unit"], round(float(r.get("clipped_pct", 0.0)), 4))
+        for r in records
+        if float(r.get("clipped_pct", 0.0)) >= CLIPPING_WARN_PCT
+    ]
+    source_ids = [c.index for c in loaded.cues]
+    unit_ids = [c.index for unit in units for c in unit.cues]
+    spoken_ids = [cue_id for r in records for cue_id in r["cues"]]
+    missing_audio = sorted(set(source_ids) - set(spoken_ids))
+    duplicate_audio = sorted({i for i in spoken_ids if spoken_ids.count(i) > 1})
+    preservation = {
+        "source_cues": len(source_ids),
+        "cues_in_units": len(unit_ids),
+        "cues_with_audio": len(set(spoken_ids)),
+        "missing_audio": missing_audio,
+        "duplicate_audio": duplicate_audio,
+        "raw_text_cues": sum(1 for c in loaded.cues if getattr(c, "raw_text", "")),
+        "complete": not missing_audio and not duplicate_audio and set(source_ids) == set(unit_ids),
+    }
+    audio_validation = {
+        "units_checked": len(records),
+        "units_with_clipping": len(clipped_units),
+        "max_clipped_pct": max((float(r.get("clipped_pct", 0.0)) for r in records), default=0.0),
+        "clipping_threshold_pct": CLIPPING_WARN_PCT,
+        "silent_units": len(silent_units),
+    }
     duration_delta = len(output) - total_duration_ms
 
     report = {
@@ -785,6 +849,9 @@ def _build_report(
         "safety_atempo": sum(1 for r in records if "safety-atempo" in r["tags"]),
         "compressed": sum(1 for r in records if any(t.startswith("COMPRESS") for t in r["tags"])),
         "silent_units": {"count": len(silent_units), "units": silent_units},
+        "preservation": preservation,
+        "audio_validation": audio_validation,
+        "clipped_units": {"count": len(clipped_units), "units": clipped_units},
         "cuts": {"count": len(cuts), "total_ms": sum(c for _, c in cuts), "units": cuts},
         "bleeds": {"count": len(bleeds), "total_ms": sum(b for _, b in bleeds), "units": bleeds},
         "overlap_trims": {"count": len(overlap_trims), "units": overlap_trims},
@@ -800,6 +867,7 @@ def _build_report(
             "measured": export_info.get("measured"),
         },
         "music": music,
+        "prosody": {"pitch": pitch, "volume": volume},
         "policies": {"overflow": overflow, "overlap": overlap, "stitch": stitch},
         "preview_cues": preview_cues,
         "piper": {
@@ -827,6 +895,14 @@ def _build_report(
         reasons.append(f"duration off by {duration_delta} ms")
     if len(records) != len(units):
         reasons.append(f"{len(units) - len(records)} unit(s) produced no audio")
+    if missing_audio:
+        reasons.append(f"{len(missing_audio)} cue(s) produced no audio")
+    if duplicate_audio:
+        reasons.append(f"{len(duplicate_audio)} cue(s) produced audio more than once")
+    if set(source_ids) != set(unit_ids):
+        reasons.append("not every subtitle cue was placed into a render unit")
+    if clipped_units:
+        reasons.append(f"{len(clipped_units)} unit(s) clipped")
     if silent_units:
         reasons.append(f"{len(silent_units)} unit(s) came back silent (the voice cannot speak that text?)")
     if not report["export_ok"]:
@@ -844,6 +920,20 @@ def _print_report(report: dict) -> None:
     print("QUALITY REPORT")
     print(f"  render units        : {report['units']} ({report['stitched_units']} stitched from several cues)")
     print(f"  cues covered        : {sum(len(r['cues']) for r in report['units_detail'])} of {report['cues']}")
+    preservation = report.get("preservation") or {}
+    if preservation:
+        status = "complete" if preservation.get("complete") else "INCOMPLETE"
+        print(
+            f"  preservation        : {preservation.get('cues_with_audio', 0)} of "
+            f"{preservation.get('source_cues', 0)} cues spoken ({status}; "
+            f"{preservation.get('raw_text_cues', 0)} original texts kept)"
+        )
+    validation = report.get("audio_validation") or {}
+    if validation:
+        print(
+            f"  audio validation    : {validation.get('units_with_clipping', 0)} clipped, "
+            f"{validation.get('silent_units', 0)} silent"
+        )
     print(f"  engines             : {', '.join(report['engines'])}")
     if report["fallback_engines"]:
         print(f"  fell back to        : {', '.join(report['fallback_engines'])}")

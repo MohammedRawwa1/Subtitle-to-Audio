@@ -24,6 +24,7 @@ __all__ = [
     "format_timestamp",
     "solve_rate",
     "curve_k",
+    "check_cue_coverage",
 ]
 
 # A window overrun this small (a few ms of atempo rounding) is inaudible: leave it
@@ -129,6 +130,12 @@ def _join_cue_text(left: str, right: str) -> str:
     return f"{left} {right}".strip()
 
 
+def _cue_speech(cue) -> str:
+    """The form to speak for a cue: its pronunciation-adjusted speech text."""
+    speech = getattr(cue, "speech", "") or ""
+    return speech if speech else cue.text
+
+
 def speaker_of(text: str, known: set | None = None, auto: bool = False) -> str:
     """Return the speaker label of a cue, or '' if it is just prose.
 
@@ -161,13 +168,13 @@ class RenderUnit:
 
     __slots__ = ("cues", "start_ms", "end_ms", "text", "speak", "speaker", "place_ms", "limit_ms")
 
-    def __init__(self, cues, start_ms, end_ms, text, speaker: str = ""):
+    def __init__(self, cues, start_ms, end_ms, text, speaker: str = "", speech: str = ""):
         self.cues = cues
         self.start_ms = start_ms
         self.end_ms = end_ms
         self.text = text
         self.speaker = speaker
-        self.speak = text  # what actually gets spoken (may drop a "NAME:" tag)
+        self.speak = speech if speech else text  # what gets spoken (may drop a "NAME:" tag)
         self.place_ms = start_ms
         self.limit_ms = None  # max audio length once the overlap policy is known
 
@@ -200,20 +207,58 @@ def _can_stitch(unit: RenderUnit, cue) -> bool:
 
 
 def build_units(cues, stitch: bool = True, known_speakers: set | None = None, auto_speakers: bool = False):
-    """Group cues into render units (one unit = one spoken utterance)."""
+    """Group cues into render units (one unit = one spoken utterance).
+
+    Display text (``unit.text``) joins the normalized subtitle text; spoken
+    text (``unit.speak``) joins each cue's speech form, so pronunciation
+    overrides apply without changing the subtitle text itself.
+    """
     units: list[RenderUnit] = []
     for cue in cues:
         speaker = speaker_of(cue.text, known_speakers, auto_speakers)
+        spoken = _cue_speech(cue)
         if units and stitch and _can_stitch(units[-1], cue):
             unit = units[-1]
             unit.text = _join_cue_text(unit.text, cue.text)
+            unit.speak = _join_cue_text(unit.speak, spoken)
             unit.end_ms = max(unit.end_ms, cue.end_ms)
             unit.cues.append(cue)
             continue
-        units.append(RenderUnit(cues=[cue], start_ms=cue.start_ms, end_ms=cue.end_ms, text=cue.text, speaker=speaker))
+        units.append(
+            RenderUnit(
+                cues=[cue],
+                start_ms=cue.start_ms,
+                end_ms=cue.end_ms,
+                text=cue.text,
+                speaker=speaker,
+                speech=spoken,
+            )
+        )
     for unit in units:
-        unit.speak = strip_speaker_label(unit.text, unit.speaker)
+        unit.speak = strip_speaker_label(unit.speak, unit.speaker)
     return units
+
+
+def check_cue_coverage(cues, units) -> dict:
+    """Verify every source cue is in exactly one unit (after any stitching)."""
+    source = [cue.index for cue in cues]
+    covered = [cue.index for unit in units for cue in unit.cues]
+    seen = set()
+    duplicates = []
+    for index in covered:
+        if index in seen:
+            duplicates.append(index)
+        seen.add(index)
+    missing = [index for index in source if index not in seen]
+    extra = sorted(seen - set(source))
+    return {
+        "source_cues": len(source),
+        "covered_cues": len(covered),
+        "missing": missing,
+        "duplicates": sorted(set(duplicates)),
+        "extra": extra,
+        "complete": not missing and not duplicates and not extra,
+    }
 
 
 def apply_overlap_policy(units, policy: str, total_duration_ms: int = 0):

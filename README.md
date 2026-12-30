@@ -201,13 +201,14 @@ python subtitle_to_audio.py two-hander.srt --music bed.mp3 --music-volume 0.2
 | `--voices` | List the voices installed on this machine and exit | off |
 | `--guide` | Print every option on one page and exit | off |
 | `--engine` | `auto`, `edge_tts`, `piper`, `pyttsx3` | `auto` |
-| `--voice` | edge_tts voice ShortName | `en-US-JennyNeural` |
+| `--voice` | edge_tts voice ShortName | auto (language + gender; English fallback `en-US-JennyNeural`) |
 | `--piper-model` | piper `.onnx` voice (else `$PIPER_MODEL`, else the installed voice matching the subtitles' language) | auto |
 | `--piper-noise` / `--piper-noise-w` | piper expressiveness / rhythm noise | model values |
 | `--deterministic` | turn piper's duration noise off so re-runs match | off |
 | `--edge-proxy` | proxy URL for the online engine (else `$EDGE_TTS_PROXY`, `$HTTPS_PROXY`) | – |
+| `--pitch` / `--volume` | edge_tts prosody offsets (e.g. `-5Hz`, `-10%`) | `+0Hz` / `+0%` |
 | `--gender` | Gender hint for fallback voices | `female` |
-| `--auto-voice` | Pick an Arabic voice for Arabic script; otherwise choose from the subtitle text | off |
+| `--auto-voice` | Pick a voice from the subtitle language and text (Arabic, French, German, Spanish and other scripts/languages) | off |
 | `--speaker-voices` | Per-speaker voice, `NAME=VOICE`, repeatable | – |
 | `--auto-speakers` | Detect `NAME:` tags and rotate voices | off |
 | `--base-rate` | Natural starting rate; fitting never goes below it | `+0%` |
@@ -225,7 +226,7 @@ python subtitle_to_audio.py two-hander.srt --music bed.mp3 --music-volume 0.2
 | `--no-loudnorm` | Skip the EBU R128 pass | off |
 | `--music` / `--music-volume` | Looped, ducked background bed | – / `0.25` |
 | `--lexicon` / `--say` | Pronunciation overrides (JSON file / `WORD=SAY`) | – |
-| `--concurrency` | Lines rendered in parallel | `4` |
+| `--concurrency` | Lines rendered in parallel | auto (4 for network, 1 for piper) |
 | `--cache-dir` / `--no-cache` / `--clear-cache` | Render cache (keyed by engine+voice+speed+text+noise) | `.tts_cache` |
 | `--fallback-after` | Failures before an engine is dropped for the run | `1` |
 | `--metrics` | Measure onset alignment in the final audio | off |
@@ -238,7 +239,7 @@ python subtitle_to_audio.py two-hander.srt --music bed.mp3 --music-volume 0.2
 |---|---|
 | `0` | success |
 | `1` | setup problem (missing/unreadable input, nothing to speak, no usable engine, no ffmpeg) or the mix could not be written |
-| `3` | `--strict` and the run degraded (cuts, bleeds, no audio for a cue, wrong duration, alignment < 90%, engine fallback, export failure) |
+| `3` | `--strict` and the run degraded (cuts, bleeds, missing audio for a cue, clipped or silent renders, wrong duration, alignment < 90%, engine fallback, export failure) |
 | `130` | interrupted (Ctrl-C) |
 
 ## Behaviour
@@ -280,8 +281,11 @@ truncated report behind.
 - A corrupt or truncated cache entry is re-rendered instead of failing the line.
 - Fresh renders, cache entries, reports and the exported audio are all written through
   a staging file and renamed, so no interrupt leaves a half-written deliverable.
-- The render cache directory is removed after a successful delivery; failed exports
-  and strict-gate failures keep it for recovery.
+- The render cache is kept after a successful delivery, so a re-run reads cached lines
+  instead of paying for them again; `--clear-cache` removes it when wanted.
+- Every subtitle cue keeps its original text and is checked for coverage; lexicon
+  changes apply to the speech form only. URLs, email addresses, file paths, literal
+  braces and repeated punctuation survive normalization.
 - If the mix cannot be written, the report still says what the run produced
   (`export_ok: false`) and the exit code is `1` rather than a traceback.
 - Missing music, missing ffmpeg, unreadable input and an empty subtitle file all end in
@@ -290,9 +294,9 @@ truncated report behind.
 ## Performance
 
 Renders are content-addressed (engine + voice + speed + text + the engine's noise
-settings) and cached during the run. A successful delivery removes `.tts_cache`;
-failed exports and strict-gate failures keep the cache for recovery. Placement and
-logging stay strictly sequential, so output never depends on completion order.
+settings) and kept in `.tts_cache` after the run, so the next run resumes from cached
+lines; use `--clear-cache` to empty it. Placement and logging stay strictly
+sequential, so output never depends on completion order.
 
 Measured on the 82-cue / 5-minute fixture (8 CPU cores, piper, wav export without
 loudnorm, so this isolates rendering):
@@ -318,6 +322,7 @@ ruff check .
 | file | covers |
 |---|---|
 | `tests/test_subtitle_io.py` | formats, malformed repair, normalization |
+| `tests/test_preservation.py` | original/raw text preservation, URL/path/brace/timestamp fixes, gender/language, validation report |
 | `tests/test_core.py` | fitting, stitching, speakers, overlap, overflow, levelling, engines, cache, lexicon, ffmpeg stages |
 | `tests/test_cli.py` | documented flags, exit codes, cache, lexicon, speakers, strict gate |
 | `tests/test_overflow_policy.py` | one end-to-end run per `--overflow` policy |

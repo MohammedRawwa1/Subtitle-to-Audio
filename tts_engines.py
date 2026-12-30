@@ -23,6 +23,8 @@ import os
 import re
 import shutil
 import threading
+import unicodedata
+import uuid
 import wave
 
 from pydub import AudioSegment
@@ -39,6 +41,7 @@ __all__ = [
     "PIPER_DETERMINISTIC_NOISE_W",
     "EDGE_VOICE_DEFAULT",
     "AUTO_VOICES",
+    "EDGE_VOICES_BY_LANG",
     "pick_auto_voice",
     "detect_voice_gender",
     "find_piper_model",
@@ -67,6 +70,26 @@ AUTO_VOICES = {
     "female": ["en-US-AriaNeural", "en-US-JennyNeural", "en-US-SarahNeural"],
     "male": ["en-US-GuyNeural", "en-US-BrianNeural", "en-US-DavisNeural"],
     "neutral": ["en-US-JennyNeural"],
+}
+
+# A language hint picks a matching edge_tts voice even when the text is Latin.
+EDGE_VOICES_BY_LANG = {
+    "ar": ARABIC_EDGE_VOICE,
+    "fr": "fr-FR-DeniseNeural",
+    "de": "de-DE-KatjaNeural",
+    "es": "es-ES-ElviraNeural",
+    "pt": "pt-BR-FranciscaNeural",
+    "it": "it-IT-ElsaNeural",
+    "nl": "nl-NL-ColetteNeural",
+    "tr": "tr-TR-EmelNeural",
+    "ru": "ru-RU-SvetlanaNeural",
+    "zh": "zh-CN-XiaoxiaoNeural",
+    "ja": "ja-JP-NanamiNeural",
+    "ko": "ko-KR-SunHiNeural",
+    "he": "he-IL-HilaNeural",
+    "el": "el-GR-AthinaNeural",
+    "hi": "hi-IN-SwaraNeural",
+    "th": "th-TH-PremwadeeNeural",
 }
 
 _FEMALE_CUES = [
@@ -136,14 +159,14 @@ def parse_rate_pct(rate) -> int:
 
 
 def detect_voice_gender(text: str) -> str:
-    """Guess a preferred TTS gender from first-person and gendered cue words."""
-    lowered = (text or "").lower()
-    female = lowered.count("she") + lowered.count("her")
-    male = lowered.count("he") + lowered.count("him") + lowered.count("his")
-    for c in _FEMALE_CUES:
-        female += lowered.count(c)
-    for c in _MALE_CUES:
-        male += lowered.count(c)
+    """Guess a preferred TTS gender from whole-word pronouns and gendered cues."""
+    tokens = re.findall(r"[a-z]+", (text or "").lower())
+    female_set = {"she", "her", "hers", "herself"}
+    male_set = {"he", "him", "his", "himself"}
+    female_words = set(_FEMALE_CUES)
+    male_words = set(_MALE_CUES)
+    female = sum(1 for token in tokens if token in female_set or token in female_words)
+    male = sum(1 for token in tokens if token in male_set or token in male_words)
     if female > male and female > 0:
         return "female"
     if male > female and male > 0:
@@ -152,10 +175,11 @@ def detect_voice_gender(text: str) -> str:
 
 
 def pick_auto_voice(text: str, gender: str = None) -> str:
-    """Best edge_tts ShortName for this text; Arabic script selects an Arabic voice."""
+    """Best edge_tts ShortName for this text; the text's language wins."""
     try:
-        if detect_language(text) == "ar":
-            return ARABIC_EDGE_VOICE
+        language = detect_language(text)
+        if language in EDGE_VOICES_BY_LANG:
+            return EDGE_VOICES_BY_LANG[language]
         chosen = gender if gender in ("female", "male") else detect_voice_gender(text)
         candidates = AUTO_VOICES.get(chosen, AUTO_VOICES["neutral"])
         return candidates[0] if candidates else EDGE_VOICE_DEFAULT
@@ -178,19 +202,380 @@ SCRIPT_LANGUAGES = (
 )
 
 
-def detect_language(text: str, sample: int = 4000) -> str | None:
-    """Guess the language from the writing system: None means Latin/unknown.
+# Common function words and distinctive characters for Latin-script languages.
+_LATIN_STOPWORDS = {
+    "fr": {
+        "le",
+        "la",
+        "les",
+        "un",
+        "une",
+        "des",
+        "de",
+        "du",
+        "et",
+        "est",
+        "je",
+        "tu",
+        "il",
+        "elle",
+        "nous",
+        "vous",
+        "ils",
+        "elles",
+        "suis",
+        "es",
+        "sommes",
+        "etes",
+        "sont",
+        "avec",
+        "pour",
+        "dans",
+        "pas",
+        "que",
+        "qui",
+        "bonjour",
+        "merci",
+        "comment",
+        "ca",
+        "va",
+        "oui",
+        "non",
+        "ce",
+        "cette",
+        "mais",
+        "sur",
+        "au",
+        "aux",
+        "ici",
+        "bien",
+        "tres",
+        "tout",
+        "mon",
+        "ma",
+        "mes",
+        "ton",
+    },
+    "de": {
+        "der",
+        "die",
+        "das",
+        "ein",
+        "eine",
+        "und",
+        "ist",
+        "ich",
+        "du",
+        "er",
+        "sie",
+        "es",
+        "wir",
+        "ihr",
+        "sind",
+        "bin",
+        "bist",
+        "mit",
+        "fur",
+        "nicht",
+        "wie",
+        "geht",
+        "ihnen",
+        "guten",
+        "tag",
+        "hallo",
+        "danke",
+        "ja",
+        "nein",
+        "auch",
+        "auf",
+        "von",
+        "zu",
+        "den",
+        "dem",
+        "sich",
+        "haben",
+        "hat",
+        "sehr",
+        "bitte",
+        "mein",
+        "dein",
+    },
+    "es": {
+        "el",
+        "la",
+        "los",
+        "las",
+        "un",
+        "una",
+        "y",
+        "soy",
+        "eres",
+        "esta",
+        "estas",
+        "estamos",
+        "hola",
+        "como",
+        "que",
+        "por",
+        "para",
+        "con",
+        "sin",
+        "no",
+        "si",
+        "gracias",
+        "buenos",
+        "dias",
+        "bien",
+        "muy",
+        "pero",
+        "este",
+        "tengo",
+        "tienes",
+        "estoy",
+        "usted",
+        "ustedes",
+        "donde",
+        "cuando",
+        "porque",
+        "todo",
+        "nada",
+        "mas",
+    },
+    "pt": {
+        "um",
+        "uma",
+        "os",
+        "as",
+        "e",
+        "sou",
+        "esta",
+        "voce",
+        "ola",
+        "obrigado",
+        "obrigada",
+        "nao",
+        "sim",
+        "mas",
+        "com",
+        "para",
+        "por",
+        "que",
+        "bom",
+        "dia",
+        "tudo",
+        "bem",
+        "muito",
+        "meu",
+        "minha",
+        "sao",
+        "estou",
+        "tambem",
+        "aqui",
+        "agora",
+    },
+    "it": {
+        "il",
+        "lo",
+        "la",
+        "i",
+        "gli",
+        "le",
+        "un",
+        "una",
+        "e",
+        "sono",
+        "sei",
+        "ciao",
+        "buongiorno",
+        "grazie",
+        "non",
+        "si",
+        "ma",
+        "con",
+        "per",
+        "che",
+        "come",
+        "stai",
+        "bene",
+        "molto",
+        "questo",
+        "questa",
+        "anche",
+        "dove",
+        "quando",
+        "perche",
+        "tutto",
+        "niente",
+        "mio",
+        "mia",
+    },
+    "nl": {
+        "de",
+        "het",
+        "een",
+        "en",
+        "is",
+        "ik",
+        "jij",
+        "hij",
+        "zij",
+        "wij",
+        "zijn",
+        "niet",
+        "ja",
+        "nee",
+        "hallo",
+        "goed",
+        "dank",
+        "hoe",
+        "gaat",
+        "met",
+        "voor",
+        "op",
+        "van",
+        "dat",
+        "dit",
+        "maar",
+        "ook",
+        "mijn",
+        "jouw",
+        "waar",
+        "wanneer",
+        "omdat",
+        "alles",
+        "niets",
+    },
+    "tr": {
+        "bir",
+        "ve",
+        "bu",
+        "su",
+        "ben",
+        "sen",
+        "biz",
+        "siz",
+        "degil",
+        "evet",
+        "hayir",
+        "merhaba",
+        "nasil",
+        "nasilsin",
+        "tesekkur",
+        "iyi",
+        "gunaydin",
+        "icin",
+        "ile",
+        "ama",
+        "cok",
+        "var",
+        "yok",
+        "nerede",
+        "neden",
+        "benim",
+        "senin",
+    },
+    "en": {
+        "the",
+        "is",
+        "are",
+        "and",
+        "to",
+        "of",
+        "in",
+        "that",
+        "it",
+        "you",
+        "he",
+        "she",
+        "we",
+        "they",
+        "this",
+        "with",
+        "for",
+        "on",
+        "have",
+        "has",
+        "was",
+        "were",
+        "not",
+        "but",
+        "how",
+        "hello",
+        "there",
+        "what",
+        "do",
+        "does",
+        "from",
+        "at",
+        "by",
+        "or",
+        "as",
+        "be",
+        "me",
+        "my",
+    },
+}
+_LATIN_DIACRITICS = {
+    "fr": "çœàâèêëîïôùûüÿ",
+    "de": "ßäöü",
+    "es": "¿¡ñáéíóúü",
+    "pt": "ãõçáéíóúâêôü",
+    "it": "àèéìòù",
+    "nl": "ëïöü",
+    "tr": "ğışçöü",
+}
 
-    Script is enough to pick a voice: an Arabic file must not be read by an English
-    voice, and vice versa. It is a hint, never a hard requirement -- an explicit
-    --piper-model always wins.
+
+_FOLD_MAP = str.maketrans("çğıöşüßœæ", "cgiosusoe")
+
+
+def _fold_latin(word: str) -> str:
+    normalized = unicodedata.normalize("NFKD", word).encode("ascii", "ignore").decode()
+    return normalized.translate(_FOLD_MAP)
+
+
+def _detect_latin_language(text: str) -> str | None:
+    """Language code for Latin-script text, or None for English/ambiguous."""
+    lowered = text.lower()
+    # Split apostrophes so contractions ("c'est", "l'ecole") count their word stems.
+    base_words = re.findall(r"[a-zçğıöşüßàâäáéèêëíîïóôöùûüÿñãõœì]+", lowered)
+    if not base_words:
+        return None
+    folded_words = [_fold_latin(word) for word in base_words]
+    scores = {}
+    for code, stopwords in _LATIN_STOPWORDS.items():
+        if code == "en":
+            continue
+        hits = sum(1 for word in folded_words if len(word) > 1 and word in stopwords)
+        chars = _LATIN_DIACRITICS.get(code, "")
+        diacritics = sum(1 for char in lowered if char in chars)
+        scores[code] = hits + (1 if diacritics >= 2 else 0)
+    en_hits = sum(1 for word in folded_words if len(word) > 1 and word in _LATIN_STOPWORDS["en"])
+    if not scores:
+        return None
+    best = max(scores, key=scores.get)
+    best_score = scores[best]
+    if best_score >= 2 and best_score > en_hits:
+        return best
+    return None
+
+
+def detect_language(text: str, sample: int = 4000) -> str | None:
+    """Guess the language from the writing system or Latin stopwords.
+
+    Non-Latin scripts give a code immediately. Latin-script text is scored
+    against common words for major European languages; English and ambiguous
+    text return None, which means "prefer English". It is a hint, never a hard
+    requirement -- an explicit --piper-model always wins.
     """
     if not text:
         return None
     head = text[:sample]
     found = {code: len(pattern.findall(head)) for pattern, code in SCRIPT_LANGUAGES}
     found = {code: count for code, count in found.items() if count}
-    return max(found, key=found.get) if found else None
+    if found:
+        return max(found, key=found.get)
+    return _detect_latin_language(head)
 
 
 def order_piper_models(models: list[str], preferred: str = "en") -> list[str]:
@@ -285,14 +670,28 @@ class EdgeEngine(TTSEngine):
     label = "edge_tts (neural, online)"
     needs_network = True
 
-    def __init__(self, *, base_speed: float = 1.0, max_speed: float = 1.3, retries: int = 2, proxy: str = None):
+    def __init__(
+        self,
+        *,
+        base_speed: float = 1.0,
+        max_speed: float = 1.3,
+        retries: int = 2,
+        proxy: str = None,
+        pitch: str = "+0Hz",
+        volume: str = "+0%",
+    ):
         super().__init__(base_speed=base_speed, max_speed=max_speed)
         self.retries = max(1, int(retries))
+        self.pitch = str(pitch or "+0Hz")
+        self.volume = str(volume or "+0%")
         # Microsoft refuses the handshake from some networks/IP ranges outright. A
         # proxy is the way out, so it is honoured from the flag, then the environment.
         self.proxy = (
             proxy or os.getenv("EDGE_TTS_PROXY") or os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or None
         )
+
+    def cache_variant(self) -> str:
+        return f"pitch={self.pitch};volume={self.volume}"
 
     def available(self) -> tuple[bool, str]:
         if importlib.util.find_spec("edge_tts") is None:
@@ -303,7 +702,20 @@ class EdgeEngine(TTSEngine):
         return max(12.0, EDGE_MS_PER_CHAR + EDGE_MS_PER_CHAR_SLOPE * (speed - 1.0))
 
     def resolve_voice(self, voice_hint: str = None, gender: str = None) -> str:
-        return voice_hint or EDGE_VOICE_DEFAULT
+        # A piper model path is not an edge_tts voice: fall back to gender choice.
+        if voice_hint:
+            lowered = str(voice_hint).lower()
+            if os.path.exists(voice_hint):
+                voice_hint = None
+            elif lowered.endswith((".onnx", ".wav", ".mp3", ".m4a")):
+                voice_hint = None
+            elif "/" in str(voice_hint) or "\\" in str(voice_hint):
+                voice_hint = None
+        if voice_hint:
+            return voice_hint
+        chosen = gender if gender in ("female", "male") else "neutral"
+        candidates = AUTO_VOICES.get(chosen) or AUTO_VOICES["neutral"]
+        return candidates[0] if candidates else EDGE_VOICE_DEFAULT
 
     @staticmethod
     def _fmt(speed: float) -> str:
@@ -319,7 +731,12 @@ class EdgeEngine(TTSEngine):
         for attempt in range(self.retries):
             try:
                 comm = edge_tts.Communicate(
-                    text, voice, rate=self._fmt(speed), volume="+0%", pitch="+0Hz", proxy=self.proxy
+                    text,
+                    voice,
+                    rate=self._fmt(speed),
+                    volume=self.volume,
+                    pitch=self.pitch,
+                    proxy=self.proxy,
                 )
                 await comm.save(out_path)
                 if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
@@ -408,17 +825,23 @@ class PiperEngine(TTSEngine):
             config = SynthesisConfig(
                 length_scale=length_scale, noise_scale=self.noise_scale, noise_w_scale=self.noise_w
             )
-            chunks = list(pv.synthesize(text, syn_config=config))
-            if not chunks:
-                return False
             tmp_wav = out_path + ".part"
+            frames = 0
             with wave.open(tmp_wav, "wb") as w:
                 w.setnchannels(1)
                 w.setsampwidth(2)
                 w.setframerate(pv.config.sample_rate)
-                for chunk in chunks:
-                    w.writeframes(chunk.audio_int16_bytes)
+                # Stream each chunk straight to the WAV file. Materializing the
+                # whole generator kept every chunk in memory for long lines.
+                for chunk in pv.synthesize(text, syn_config=config):
+                    audio_bytes = getattr(chunk, "audio_int16_bytes", b"") or b""
+                    if audio_bytes:
+                        w.writeframes(audio_bytes)
+                        frames += len(audio_bytes)
+            if frames == 0:
+                return False
             os.replace(tmp_wav, out_path)
+            tmp_wav = None
             return os.path.getsize(out_path) > 0
         except Exception as e:
             print(f"  piper render failed: {type(e).__name__}: {str(e)[:160]}")
@@ -511,6 +934,8 @@ def build_chain(
     base_wpm: int = 165,
     max_wpm: int = 280,
     edge_proxy: str = None,
+    edge_pitch: str = "+0Hz",
+    edge_volume: str = "+0%",
     piper_noise: float = None,
     piper_noise_w: float = None,
     verbose: bool = True,
@@ -529,7 +954,14 @@ def build_chain(
 
     def make(name: str) -> TTSEngine:
         if name == "edge_tts":
-            return EdgeEngine(base_speed=base_speed, max_speed=max_speed, retries=edge_retries, proxy=edge_proxy)
+            return EdgeEngine(
+                base_speed=base_speed,
+                max_speed=max_speed,
+                retries=edge_retries,
+                proxy=edge_proxy,
+                pitch=edge_pitch,
+                volume=edge_volume,
+            )
         if name == "piper":
             return PiperEngine(
                 model=piper_model,
@@ -603,8 +1035,13 @@ async def probe_engine(engine: TTSEngine, out_dir: str, timeout: float = 25.0) -
 
 
 async def filter_reachable(chain, out_dir: str):
-    """Drop online engines that cannot be reached, keeping the offline ones."""
-    if len(chain) < 2:
+    """Drop online engines that cannot be reached, keeping the offline ones.
+
+    Every engine is probed, including a lone one: an explicit --engine edge_tts
+    must still be checked before a long run starts. A dead lone engine is kept
+    because something beats nothing, and the pipeline reports its failure.
+    """
+    if not chain:
         return chain
     reachable = []
     for engine in chain:
@@ -693,7 +1130,8 @@ class RenderCache:
         except OSError:
             pass
         try:
-            staging = f"{target}.{os.getpid()}.part"
+            # Unique staging name: two concurrent tasks can store the same key.
+            staging = f"{target}.{os.getpid()}.{uuid.uuid4().hex[:8]}.part"
             shutil.copyfile(rendered_path, staging)
             os.replace(staging, target)
             return target
