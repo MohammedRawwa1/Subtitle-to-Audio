@@ -93,6 +93,7 @@ def _looks_like_timing(line: str) -> bool:
 
 # ------------------------------------------------------------------- formats
 
+
 def detect_format(path: str, text: str = "") -> str:
     """Return one of 'srt' | 'vtt' | 'ass' | 'sub' | 'txt'."""
     ext = os.path.splitext(path)[1].lower().lstrip(".")
@@ -109,6 +110,7 @@ def detect_format(path: str, text: str = "") -> str:
 
 
 # ------------------------------------------------------------------- parsing
+
 
 @dataclass
 class Cue:
@@ -198,10 +200,10 @@ def _parse_srt(text: str, repairs: list[str]) -> list[tuple[int, int, list[str]]
             continue
 
         if line.strip() == "":
-            current = None          # blank line ends the cue (and hides the next index)
+            current = None  # blank line ends the cue (and hides the next index)
             continue
         if current is None:
-            continue                # index line / cue identifier before its timing line
+            continue  # index line / cue identifier before its timing line
         current[2].append(line)
 
     return [(int(r[0]), int(r[1]), r[2]) for r in raw]
@@ -257,7 +259,7 @@ _TAG = re.compile(
     re.I,
 )
 _BR_RE = re.compile(r"<\s*br\s*/?\s*>", re.I)
-_BRACE = re.compile(r"\{[^}]+\}")          # ASS override blocks: {\an8}, {\i1}, {Y:i}
+_BRACE = re.compile(r"\{[^}]+\}")  # ASS override blocks: {\an8}, {\i1}, {Y:i}
 _WS = re.compile(r"[ \t\u00a0\u202f]+")
 
 _ABBREV = (
@@ -301,7 +303,7 @@ def _expand_text(text: str) -> str:
     for pattern, replacement in _ABBREV:
         text = re.sub(pattern, replacement, text)
     text = re.sub(r"(,\s*){2,}", ", ", text)
-    text = re.sub(r"^[-\u2013\u2014]\s+", "", text)   # leading dialogue dash
+    text = re.sub(r"^[-\u2013\u2014]\s+", "", text)  # leading dialogue dash
     # Tidy punctuation spacing without touching paths/URLs: no space is added
     # before a backslash or a slash, so "C:\new" and "http://x" stay intact.
     text = re.sub(r"\s+([,.;!?])", r"\1", text)
@@ -354,6 +356,7 @@ def normalize_text(text: str, *, expand: bool = True, ass_escapes: bool = False)
 
 # --------------------------------------------------------------------- public
 
+
 def load_subtitles(path: str, *, normalize: bool = True, expand: bool = True) -> LoadResult:
     """Load a subtitle file, repairing what can be repaired.
 
@@ -384,8 +387,7 @@ def load_subtitles(path: str, *, normalize: bool = True, expand: bool = True) ->
         if end <= start:
             repairs.append("dropped a cue with zero length")
             continue
-        cue_text = normalize_text(joined, expand=expand, ass_escapes=ass_escapes) if normalize \
-            else joined.strip()
+        cue_text = normalize_text(joined, expand=expand, ass_escapes=ass_escapes) if normalize else joined.strip()
         if not cue_text:
             repairs.append("dropped a cue with no text")
             continue
@@ -410,8 +412,10 @@ def _parse_via_pysubparser(path: str, fmt: str, repairs: list[str]) -> list[tupl
     repairs.append(f"read .{fmt} via pysubparser")
     out: list[tuple[int, int, list[str]]] = []
     for sub in parsed:
+
         def _ms(t):
             return ((t.hour * 60 + t.minute) * 60 + t.second) * 1000 + t.microsecond // 1000
+
         body = getattr(sub, "lines", None) or [getattr(sub, "text", "") or ""]
         out.append((_ms(sub.start), _ms(sub.end), list(body)))
     return out

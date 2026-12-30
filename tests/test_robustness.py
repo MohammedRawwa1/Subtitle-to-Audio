@@ -25,6 +25,7 @@ def make_cue(index, start, end, text):
 
 # ------------------------------------------------------- online engine (mocked)
 
+
 class FakeCommunicate:
     """Stand-in for edge_tts.Communicate: records calls and can be made to fail."""
 
@@ -35,8 +36,7 @@ class FakeCommunicate:
         self.text = text
         self.voice = voice
         self.rate = rate
-        FakeCommunicate.calls.append({"text": text, "voice": voice, "rate": rate,
-                                      "proxy": proxy})
+        FakeCommunicate.calls.append({"text": text, "voice": voice, "rate": rate, "proxy": proxy})
 
     async def save(self, path):
         if FakeCommunicate.fail_times > 0:
@@ -72,30 +72,30 @@ def test_edge_engine_retries_then_reports_failure(fake_edge, tmp_path):
     engine = te.EdgeEngine(base_speed=1.0, max_speed=1.3, retries=2)
     fake_edge.fail_times = 1
     assert asyncio.run(engine.render_async("hi", "v", 1.0, str(tmp_path / "r.mp3")))
-    assert len(fake_edge.calls) == 2                       # failed once, retried
+    assert len(fake_edge.calls) == 2  # failed once, retried
 
     fake_edge.calls = []
     fake_edge.fail_times = 99
     assert not asyncio.run(engine.render_async("hi", "v", 1.0, str(tmp_path / "r2.mp3")))
-    assert len(fake_edge.calls) == 2                       # gave up after its attempts
+    assert len(fake_edge.calls) == 2  # gave up after its attempts
 
 
 def test_probe_marks_an_unreachable_online_engine(fake_edge, tmp_path):
     engine = te.EdgeEngine(base_speed=1.0, max_speed=1.3, retries=2)
     fake_edge.fail_times = 99
     assert asyncio.run(te.probe_engine(engine, str(tmp_path))) is False
-    assert engine.retries == 2                             # restored after probing
+    assert engine.retries == 2  # restored after probing
 
     fake_edge.fail_times = 0
     assert asyncio.run(te.probe_engine(engine, str(tmp_path))) is True
-    assert not [p for p in os.listdir(tmp_path) if p.startswith(".probe")]   # cleaned up
+    assert not [p for p in os.listdir(tmp_path) if p.startswith(".probe")]  # cleaned up
 
 
 def test_filter_reachable_drops_the_dead_engine(fake_edge, tmp_path, monkeypatch):
     dead = te.EdgeEngine(base_speed=1.0, max_speed=1.3, retries=1)
     fake_edge.fail_times = 99
     chain = asyncio.run(te.filter_reachable([dead], str(tmp_path)))
-    assert chain == [dead]          # a lone engine is kept: something beats nothing
+    assert chain == [dead]  # a lone engine is kept: something beats nothing
 
 
 def test_edge_failure_drains_in_flight_requests_before_piper_fallback(tmp_path, monkeypatch):
@@ -123,11 +123,13 @@ def test_edge_failure_drains_in_flight_requests_before_piper_fallback(tmp_path, 
     monkeypatch.setattr(pipeline, "build_chain", lambda *args, **kwargs: [edge, piper])
     monkeypatch.setattr(pipeline, "filter_reachable", lambda chain, out_dir: _async_value(chain))
     monkeypatch.setattr(
-        pipeline, "load_subtitles",
+        pipeline,
+        "load_subtitles",
         lambda path, **kwargs: LoadResult(
-            cues=[make_cue(i + 1, i * 2100, (i + 1) * 2000, f"Line {i + 1}")
-                  for i in range(3)],
-            fmt="srt", encoding="utf-8", path=str(path),
+            cues=[make_cue(i + 1, i * 2100, (i + 1) * 2000, f"Line {i + 1}") for i in range(3)],
+            fmt="srt",
+            encoding="utf-8",
+            path=str(path),
         ),
     )
 
@@ -148,8 +150,12 @@ def test_edge_failure_drains_in_flight_requests_before_piper_fallback(tmp_path, 
         else:
             piper_started_after_edge_drained.append(edge_active == 0)
         return {
-            "audio": audio, "speed": 1.0, "renders": 1,
-            "engine": engine.name, "voice": voice, "cached": False,
+            "audio": audio,
+            "speed": 1.0,
+            "renders": 1,
+            "engine": engine.name,
+            "voice": voice,
+            "cached": False,
         }
 
     def fake_export(segment, path, output_format, **kwargs):
@@ -160,11 +166,18 @@ def test_edge_failure_drains_in_flight_requests_before_piper_fallback(tmp_path, 
     async def run_scenario():
         monkeypatch.setattr(pipeline, "_fit_with_engine", fake_fit)
         monkeypatch.setattr(pipeline, "export_audio", fake_export)
-        run = asyncio.create_task(pipeline.generate_audio(
-            str(tmp_path / "race.srt"), output_format="wav", engine="auto",
-            cache_dir=str(tmp_path / "cache"), concurrency=2, level=False,
-            loudnorm=False, stitch=False,
-        ))
+        run = asyncio.create_task(
+            pipeline.generate_audio(
+                str(tmp_path / "race.srt"),
+                output_format="wav",
+                engine="auto",
+                cache_dir=str(tmp_path / "cache"),
+                concurrency=2,
+                level=False,
+                loudnorm=False,
+                stitch=False,
+            )
+        )
         await asyncio.wait_for(edge_started.wait(), timeout=1)
         fail_edge.set()
         await asyncio.sleep(0.05)
@@ -215,10 +228,12 @@ def test_cache_variant_changes_with_the_noise_settings_and_the_key(tmp_path):
     assert te.PiperEngine(model="m.onnx").cache_variant() == default.cache_variant()
 
     cache = te.RenderCache(str(tmp_path / "cache"))
-    assert cache.key("piper", "m.onnx", 1.0, "hi", default.cache_variant()) != \
-        cache.key("piper", "m.onnx", 1.0, "hi", flat.cache_variant())
-    assert cache.key("piper", "m.onnx", 1.0, "hi", "") != \
-        cache.key("piper", "m.onnx", 1.0, "hi", default.cache_variant())
+    assert cache.key("piper", "m.onnx", 1.0, "hi", default.cache_variant()) != cache.key(
+        "piper", "m.onnx", 1.0, "hi", flat.cache_variant()
+    )
+    assert cache.key("piper", "m.onnx", 1.0, "hi", "") != cache.key(
+        "piper", "m.onnx", 1.0, "hi", default.cache_variant()
+    )
 
 
 def test_deterministic_flag_makes_piper_lengths_repeatable(tmp_path):
@@ -232,14 +247,14 @@ def test_deterministic_flag_makes_piper_lengths_repeatable(tmp_path):
         pytest.skip("no piper voice model installed")
 
     from piper import PiperVoice
+
     voice = PiperVoice.load(model)
     text = "Reproducible line lengths are what make a re-run trustworthy."
 
     def lengths(noise_w):
         out = []
         for _ in range(3):
-            chunks = list(voice.synthesize(text, syn_config=SynthesisConfig(
-                length_scale=1.0, noise_w_scale=noise_w)))
+            chunks = list(voice.synthesize(text, syn_config=SynthesisConfig(length_scale=1.0, noise_w_scale=noise_w)))
             out.append(sum(len(c.audio_int16_bytes) for c in chunks))
         return out
 
@@ -261,16 +276,17 @@ def test_compress_cap_is_configurable():
 def test_cli_deterministic_mode_repeats_decisions(tmp_path):
     """--deterministic makes every fitting decision repeatable; adding --piper-noise 0
     freezes the waveform noise too, so the delivered file is byte-identical."""
-    cues = [(0, 2200, "Reproducible renders make a re-run trustworthy."),
-            (2400, 4000, "A tight line squeezes in here."),
-            (4200, 9000, "A long window keeps this one at its natural pace.")]
+    cues = [
+        (0, 2200, "Reproducible renders make a re-run trustworthy."),
+        (2400, 4000, "A tight line squeezes in here."),
+        (4200, 9000, "A long window keeps this one at its natural pace."),
+    ]
     cache = str(tmp_path / "cache")
 
     def run(name, extra):
         srt = write_srt(str(tmp_path / name / "d.srt"), cues)
         rep = str(tmp_path / f"{name}.json")
-        proc = run_cli(["-p", srt, "-f", "wav", "--cache-dir", cache,
-                        "--report", rep, *extra])
+        proc = run_cli(["-p", srt, "-f", "wav", "--cache-dir", cache, "--report", rep, *extra])
         assert proc.returncode == 0, proc.stdout + proc.stderr
         return json.loads(open(rep, encoding="utf-8").read())
 
@@ -279,10 +295,8 @@ def test_cli_deterministic_mode_repeats_decisions(tmp_path):
     assert first["piper"]["deterministic"] is True
     for key in ("units", "final_ms", "fit", "cuts", "bleeds", "renders"):
         assert first[key] == second[key], key
-    assert [u["speed"] for u in first["units_detail"]] == \
-        [u["speed"] for u in second["units_detail"]]
-    assert [u["fit"] for u in first["units_detail"]] == \
-        [u["fit"] for u in second["units_detail"]]
+    assert [u["speed"] for u in first["units_detail"]] == [u["speed"] for u in second["units_detail"]]
+    assert [u["fit"] for u in first["units_detail"]] == [u["fit"] for u in second["units_detail"]]
 
     frozen_a = run("c", ["--deterministic", "--piper-noise", "0"])
     frozen_b = run("d", ["--deterministic", "--piper-noise", "0"])
@@ -293,6 +307,7 @@ def test_cli_deterministic_mode_repeats_decisions(tmp_path):
 
 # ------------------------------------------------------------ self-healing cache
 
+
 @needs_engine
 def test_corrupt_cache_entry_is_recovered(tmp_path):
     """A truncated cached render must be re-rendered, not fail the line."""
@@ -302,8 +317,7 @@ def test_corrupt_cache_entry_is_recovered(tmp_path):
     cache_dir = tmp_path / "cache"
     report = tmp_path / "r1.json"
 
-    first = run_cli(["-p", srt, "-f", "wav", "--cache-dir", str(cache_dir),
-                     "--report", str(report)])
+    first = run_cli(["-p", srt, "-f", "wav", "--cache-dir", str(cache_dir), "--report", str(report)])
     assert first.returncode == 0, first.stdout + first.stderr
     entries = os.listdir(cache_dir)
     assert entries
@@ -313,11 +327,10 @@ def test_corrupt_cache_entry_is_recovered(tmp_path):
         path = cache_dir / name
         path.write_bytes(b"not audio at all")
 
-    second = run_cli(["-p", srt, "-f", "wav", "--cache-dir", str(cache_dir),
-                      "--report", str(tmp_path / "r2.json")])
+    second = run_cli(["-p", srt, "-f", "wav", "--cache-dir", str(cache_dir), "--report", str(tmp_path / "r2.json")])
     assert second.returncode == 0, second.stdout + second.stderr
     data = json.loads((tmp_path / "r2.json").read_text(encoding="utf-8"))
-    assert data["units"] == 1                      # the line still produced audio
+    assert data["units"] == 1  # the line still produced audio
     assert data["cuts"]["count"] == 0
     assert "rendering it again" in second.stdout
 
@@ -339,13 +352,16 @@ def test_loudnorm_two_pass_is_skipped_when_the_measurement_is_silence():
     """-inf measurements made ffmpeg fail with "Result too large"; use one pass then."""
     base = "loudnorm=I=-16.0:TP=-1.5:LRA=11.0"
     assert ap.loudnorm_filter(None) == base
-    assert ap.loudnorm_filter({"input_i": float("-inf"), "input_tp": 0.0,
-                               "input_lra": 1.0, "input_thresh": -70.0,
-                               "target_offset": 0.0}) == base
+    assert (
+        ap.loudnorm_filter(
+            {"input_i": float("-inf"), "input_tp": 0.0, "input_lra": 1.0, "input_thresh": -70.0, "target_offset": 0.0}
+        )
+        == base
+    )
     assert ap.loudnorm_filter({"input_i": float("nan")}) == base
     assert "measured_I" in ap.loudnorm_filter(
-        {"input_i": -20.0, "input_tp": -3.0, "input_lra": 4.0,
-         "input_thresh": -30.0, "target_offset": 0.5})
+        {"input_i": -20.0, "input_tp": -3.0, "input_lra": 4.0, "input_thresh": -30.0, "target_offset": 0.5}
+    )
 
 
 @needs_ffmpeg
@@ -354,10 +370,9 @@ def test_loudness_of_silence_is_no_measurement(tmp_path):
     path = str(tmp_path / "silent.wav")
     AudioSegment.silent(duration=1000).export(path, format="wav")
     assert ap.measure_loudness(path) is None
-    info = ap.export_audio(AudioSegment.silent(duration=1000), str(tmp_path / "s.wav"),
-                           "wav", loudnorm=True)
+    info = ap.export_audio(AudioSegment.silent(duration=1000), str(tmp_path / "s.wav"), "wav", loudnorm=True)
     assert info["ok"] is True
-    assert info["two_pass"] is False          # fell back to one pass, not to failure
+    assert info["two_pass"] is False  # fell back to one pass, not to failure
     assert os.path.getsize(str(tmp_path / "s.wav")) > 0
 
 
@@ -368,15 +383,21 @@ def test_a_silent_render_is_reported_not_passed_off_as_audio(tmp_path, monkeypat
     silent_audio = AudioSegment.silent(duration=2000)
 
     async def silent_render(*args, **kwargs):
-        return {"audio": silent_audio, "speed": 1.0, "renders": 1, "engine": "piper",
-                "voice": "m", "cached": False}
+        return {"audio": silent_audio, "speed": 1.0, "renders": 1, "engine": "piper", "voice": "m", "cached": False}
 
     monkeypatch.setattr(pipeline, "_fit_with_engine", silent_render)
-    report = asyncio.run(pipeline.generate_audio(
-        path=srt, output_format="wav", engine="auto", strict=True,
-        cache_dir=str(tmp_path / "cache"), report_path=str(tmp_path / "r.json"),
-        overlap="mix", concurrency=1,
-    ))
+    report = asyncio.run(
+        pipeline.generate_audio(
+            path=srt,
+            output_format="wav",
+            engine="auto",
+            strict=True,
+            cache_dir=str(tmp_path / "cache"),
+            report_path=str(tmp_path / "r.json"),
+            overlap="mix",
+            concurrency=1,
+        )
+    )
     assert report["silent_units"]["count"] == 1
     assert report["units_detail"][0]["silent"] is True
     assert "SILENT" in report["units_detail"][0]["tags"]
@@ -401,21 +422,30 @@ def test_cache_invalidate_forgets_one_entry(tmp_path):
     assert cache.get("key1")
     cache.invalidate("key1")
     assert cache.get("key1") is None
-    cache.invalidate("never-existed")              # must not raise
+    cache.invalidate("never-existed")  # must not raise
 
 
-@pytest.mark.parametrize(("export_ok", "strict", "strict_passed", "cache_removed"), [
-    (True, False, True, True),
-    (True, True, True, True),
-    (True, True, False, False),
-    (False, False, False, False),
-])
+@pytest.mark.parametrize(
+    ("export_ok", "strict", "strict_passed", "cache_removed"),
+    [
+        (True, False, True, True),
+        (True, True, True, True),
+        (True, True, False, False),
+        (False, False, False, False),
+    ],
+)
 def test_cache_directory_is_removed_only_after_successful_delivery(
-    tmp_path, monkeypatch, export_ok, strict, strict_passed, cache_removed,
+    tmp_path,
+    monkeypatch,
+    export_ok,
+    strict,
+    strict_passed,
+    cache_removed,
 ):
     cache_dir = tmp_path / "cache"
-    audio = (AudioSegment.silent(duration=500) if strict and not strict_passed
-             else Sine(440).to_audio_segment(duration=500))
+    audio = (
+        AudioSegment.silent(duration=500) if strict and not strict_passed else Sine(440).to_audio_segment(duration=500)
+    )
     cue = make_cue(1, 0, 2500, "A completed delivery.")
 
     class FakeEngine:
@@ -435,8 +465,12 @@ def test_cache_directory_is_removed_only_after_successful_delivery(
         os.makedirs(cache_dir, exist_ok=True)
         (cache_dir / "render.wav").write_bytes(b"cached render")
         return {
-            "audio": audio, "speed": 1.0, "renders": 1,
-            "engine": engine.name, "voice": voice, "cached": False,
+            "audio": audio,
+            "speed": 1.0,
+            "renders": 1,
+            "engine": engine.name,
+            "voice": voice,
+            "cached": False,
         }
 
     def export(segment, output_path, output_format, **kwargs):
@@ -449,18 +483,28 @@ def test_cache_directory_is_removed_only_after_successful_delivery(
     monkeypatch.setattr(pipeline, "build_chain", lambda *args, **kwargs: [engine])
     monkeypatch.setattr(pipeline, "filter_reachable", reachable)
     monkeypatch.setattr(
-        pipeline, "load_subtitles",
+        pipeline,
+        "load_subtitles",
         lambda path, **kwargs: LoadResult(
-            cues=[cue], fmt="srt", encoding="utf-8", path=str(path),
+            cues=[cue],
+            fmt="srt",
+            encoding="utf-8",
+            path=str(path),
         ),
     )
     monkeypatch.setattr(pipeline, "_fit_with_engine", render)
     monkeypatch.setattr(pipeline, "export_audio", export)
 
-    report = asyncio.run(pipeline.generate_audio(
-        str(tmp_path / "delivery.srt"), output_format="wav",
-        cache_dir=str(cache_dir), level=False, loudnorm=False, strict=strict,
-    ))
+    report = asyncio.run(
+        pipeline.generate_audio(
+            str(tmp_path / "delivery.srt"),
+            output_format="wav",
+            cache_dir=str(cache_dir),
+            level=False,
+            loudnorm=False,
+            strict=strict,
+        )
+    )
 
     assert report["export_ok"] is export_ok
     assert report["strict"]["passed"] is strict_passed
@@ -469,14 +513,18 @@ def test_cache_directory_is_removed_only_after_successful_delivery(
 
 # ------------------------------------------------------------------ fault isolation
 
+
 @needs_engine
 def test_a_broken_line_does_not_kill_the_run(tmp_path, monkeypatch):
     """Force one unit's render to explode and check the rest still get audio."""
-    srt = write_srt(str(tmp_path / "iso.srt"), [
-        (0, 2500, "First line is fine."),
-        (2600, 5200, "EXPLODE: this one blows up."),
-        (5300, 8000, "Third line is fine too."),
-    ])
+    srt = write_srt(
+        str(tmp_path / "iso.srt"),
+        [
+            (0, 2500, "First line is fine."),
+            (2600, 5200, "EXPLODE: this one blows up."),
+            (5300, 8000, "Third line is fine too."),
+        ],
+    )
     original = pipeline._fit_with_engine
     calls = {"n": 0}
 
@@ -487,19 +535,26 @@ def test_a_broken_line_does_not_kill_the_run(tmp_path, monkeypatch):
         return await original(*args, **kwargs)
 
     monkeypatch.setattr(pipeline, "_fit_with_engine", exploding)
-    report = asyncio.run(pipeline.generate_audio(
-        path=srt, output_format="wav", engine="auto",
-        cache_dir=str(tmp_path / "cache"), report_path=str(tmp_path / "r.json"),
-        overlap="mix", concurrency=1,
-    ))
+    report = asyncio.run(
+        pipeline.generate_audio(
+            path=srt,
+            output_format="wav",
+            engine="auto",
+            cache_dir=str(tmp_path / "cache"),
+            report_path=str(tmp_path / "r.json"),
+            overlap="mix",
+            concurrency=1,
+        )
+    )
     assert report is not None
-    assert report["units"] == 2                     # two of three lines produced audio
+    assert report["units"] == 2  # two of three lines produced audio
     assert report["units"] < 3
     assert report["strict"]["passed"] is False
     assert any("no audio" in reason for reason in report["strict"]["reasons"])
 
 
 # ----------------------------------------------------------- atomic deliverables
+
 
 @needs_engine
 def test_no_partial_file_is_left_behind(tmp_path):
@@ -552,19 +607,49 @@ def test_report_write_is_atomic_and_creates_its_directory(tmp_path):
 def test_report_flags_a_failed_export_and_fails_the_strict_gate(tmp_path):
     cues = [make_cue(1, 0, 2000, "One line of speech.")]
     units = pc.build_units(cues)
-    records = [{
-        "unit": 1, "cues": [1], "speaker": None, "start_ms": 0, "end_ms": 2000,
-        "window_ms": 2000, "engine": "piper", "voice": "m", "speed": 1.0,
-        "renders": 1, "cached": False, "fit": 1.0, "tags": [], "silent": False,
-        "cut_ms": 0, "bleed_ms": 0, "overlap_trim_ms": 0, "stitched": False,
-    }]
+    records = [
+        {
+            "unit": 1,
+            "cues": [1],
+            "speaker": None,
+            "start_ms": 0,
+            "end_ms": 2000,
+            "window_ms": 2000,
+            "engine": "piper",
+            "voice": "m",
+            "speed": 1.0,
+            "renders": 1,
+            "cached": False,
+            "fit": 1.0,
+            "tags": [],
+            "silent": False,
+            "cut_ms": 0,
+            "bleed_ms": 0,
+            "overlap_trim_ms": 0,
+            "stitched": False,
+        }
+    ]
     loaded = LoadResult(cues=cues, fmt="srt", encoding="utf-8", path=str(tmp_path / "x.srt"))
     report = pipeline._build_report(
-        loaded, units, records, AudioSegment.silent(duration=2000), 2000,
-        str(tmp_path / "x.wav"), "wav",
-        chain=[], cache_store=te.RenderCache(str(tmp_path / "cache"), enabled=False),
-        export_info={"ok": False}, voices={}, lexicon=None, fallback_used=set(),
-        overlap="mix", overflow="cut", stitch=True, metrics=False, strict=True, music=None,
+        loaded,
+        units,
+        records,
+        AudioSegment.silent(duration=2000),
+        2000,
+        str(tmp_path / "x.wav"),
+        "wav",
+        chain=[],
+        cache_store=te.RenderCache(str(tmp_path / "cache"), enabled=False),
+        export_info={"ok": False},
+        voices={},
+        lexicon=None,
+        fallback_used=set(),
+        overlap="mix",
+        overflow="cut",
+        stitch=True,
+        metrics=False,
+        strict=True,
+        music=None,
     )
     assert report["export_ok"] is False
     assert report["strict"]["passed"] is False
@@ -576,7 +661,7 @@ def test_report_flags_a_failed_export_and_fails_the_strict_gate(tmp_path):
 def test_unwritable_output_ends_in_a_clean_exit(tmp_path):
     """A blocked output path must fail loudly, quickly, and without a traceback."""
     srt = write_srt(str(tmp_path / "blocked.srt"), [(0, 2000, "One line to speak.")])
-    (tmp_path / "blocked.wav").mkdir()          # something already owns the output path
+    (tmp_path / "blocked.wav").mkdir()  # something already owns the output path
 
     proc = run_cli(["-p", srt, "-f", "wav", "--report", str(tmp_path / "r.json")])
     assert proc.returncode == 1, proc.stdout + proc.stderr
@@ -584,7 +669,7 @@ def test_unwritable_output_ends_in_a_clean_exit(tmp_path):
     assert "Traceback" not in proc.stderr
     report = json.loads((tmp_path / "r.json").read_text(encoding="utf-8"))
     assert report["export_ok"] is False
-    assert report["units"] == 1                  # the speech itself was fine
+    assert report["units"] == 1  # the speech itself was fine
 
 
 @needs_ffmpeg
@@ -609,6 +694,7 @@ def test_missing_music_file_warns_instead_of_failing_late(tmp_path):
 
 # ------------------------------------------------------------ multi-voice offline
 
+
 def test_piper_voice_pool_uses_every_installed_model(tmp_path):
     models = []
     for name in ("voice_a", "voice_b"):
@@ -616,10 +702,13 @@ def test_piper_voice_pool_uses_every_installed_model(tmp_path):
         path.write_bytes(b"x")
         models.append(str(path))
 
-    units = pc.build_units([
-        make_cue(1, 0, 2000, "ALPHA: first speaker here"),
-        make_cue(2, 2100, 4000, "BETA: second speaker here"),
-    ], known_speakers={"ALPHA", "BETA"})
+    units = pc.build_units(
+        [
+            make_cue(1, 0, 2000, "ALPHA: first speaker here"),
+            make_cue(2, 2100, 4000, "BETA: second speaker here"),
+        ],
+        known_speakers={"ALPHA", "BETA"},
+    )
     mapping = pipeline._speaker_voice_map(units, "piper", None, None, True, piper_models=models)
     assert mapping == {"ALPHA": models[0], "BETA": models[1]}
 
@@ -631,8 +720,7 @@ def test_find_piper_models_lists_every_voice(tmp_path):
     found = te.find_piper_models(str(tmp_path / "one.onnx"))
     assert found[0].endswith("one.onnx")
     assert te.find_piper_model(str(tmp_path / "two.onnx")).endswith("two.onnx")
-    assert not any(path.endswith("missing.onnx")
-                   for path in te.find_piper_models(str(tmp_path / "missing.onnx")))
+    assert not any(path.endswith("missing.onnx") for path in te.find_piper_models(str(tmp_path / "missing.onnx")))
 
 
 @needs_engine
@@ -642,13 +730,17 @@ def test_two_speakers_get_two_real_offline_voices(tmp_path):
     if len(te.find_piper_models()) < 2:
         pytest.skip("needs two piper voices (python scripts/download_voice.py --pack)")
 
-    srt = write_srt(str(tmp_path / "two.srt"), [
-        (0, 3000, "NARRATOR: The station had been quiet for eleven years."),
-        (3200, 6500, "PILOT: Then something answered our hail."),
-    ])
+    srt = write_srt(
+        str(tmp_path / "two.srt"),
+        [
+            (0, 3000, "NARRATOR: The station had been quiet for eleven years."),
+            (3200, 6500, "PILOT: Then something answered our hail."),
+        ],
+    )
     report_path = str(tmp_path / "r.json")
-    proc = run_cli(["-p", srt, "-f", "wav", "--engine", "piper", "--auto-speakers",
-                    "--deterministic", "--report", report_path])
+    proc = run_cli(
+        ["-p", srt, "-f", "wav", "--engine", "piper", "--auto-speakers", "--deterministic", "--report", report_path]
+    )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads(open(report_path, encoding="utf-8").read())
 
@@ -656,8 +748,7 @@ def test_two_speakers_get_two_real_offline_voices(tmp_path):
     assert set(voices) == {"NARRATOR", "PILOT"}
     assert voices["NARRATOR"] != voices["PILOT"]
     assert all(v.endswith(".onnx") for v in voices.values())
-    assert [u["voice"] for u in report["units_detail"]] == \
-        [voices["NARRATOR"], voices["PILOT"]]
+    assert [u["voice"] for u in report["units_detail"]] == [voices["NARRATOR"], voices["PILOT"]]
     assert "SPEAKER(NARRATOR)" in report["units_detail"][0]["tags"]
 
 
@@ -665,7 +756,7 @@ def test_language_is_detected_from_the_writing_system():
     assert te.detect_language("مرحباً بكم في الدرس") == "ar"
     assert te.detect_language("Привет, как дела") == "ru"
     assert te.detect_language("こんにちは") == "ja"
-    assert te.detect_language("Hello there") is None        # Latin: no hint, prefer English
+    assert te.detect_language("Hello there") is None  # Latin: no hint, prefer English
     assert te.detect_language("") is None
     # The dominant script wins in a mixed line.
     assert te.detect_language("OK - مرحباً بكم في الدرس التاسع عشر") == "ar"
@@ -675,12 +766,11 @@ def test_voice_order_prefers_the_subtitle_language_then_english(tmp_path):
     """Installing a voice for another language must not change an English file's voice."""
     for name in ("ar_JO-kareem-medium", "en_US-lessac-medium", "tr_TR-dfki-medium"):
         (tmp_path / f"{name}.onnx").write_bytes(b"x")
-    paths = [str(tmp_path / f"{n}.onnx") for n in
-             ("ar_JO-kareem-medium", "en_US-lessac-medium", "tr_TR-dfki-medium")]
+    paths = [str(tmp_path / f"{n}.onnx") for n in ("ar_JO-kareem-medium", "en_US-lessac-medium", "tr_TR-dfki-medium")]
 
     order = te.order_piper_models(paths, preferred="en")
     assert os.path.basename(order[0]) == "en_US-lessac-medium.onnx"
-    assert set(order) == set(paths)                          # nothing is dropped
+    assert set(order) == set(paths)  # nothing is dropped
     assert os.path.basename(te.order_piper_models(paths, "ar")[0]) == "ar_JO-kareem-medium.onnx"
 
     # An explicit model still wins outright, whatever the language preference.
@@ -701,8 +791,7 @@ def test_the_offline_voice_follows_the_subtitle_language(tmp_path):
 
     def voice_for(srt, name):
         report_path = str(tmp_path / f"{name}.json")
-        proc = run_cli([srt, "-f", "wav", "--preview", "1", "--deterministic",
-                        "--report", report_path])
+        proc = run_cli([srt, "-f", "wav", "--preview", "1", "--deterministic", "--report", report_path])
         assert proc.returncode == 0, proc.stdout + proc.stderr
         report = json.loads(open(report_path, encoding="utf-8").read())
         return os.path.basename(report["units_detail"][0]["voice"]), report
@@ -725,10 +814,13 @@ def test_a_machine_without_piper_has_no_voices_to_offer(tmp_path, monkeypatch):
 
 
 def test_single_model_piper_reports_the_shared_voice(tmp_path, capsys):
-    units = pc.build_units([
-        make_cue(1, 0, 2000, "ALPHA: first"),
-        make_cue(2, 2100, 4000, "BETA: second"),
-    ], known_speakers={"ALPHA", "BETA"})
+    units = pc.build_units(
+        [
+            make_cue(1, 0, 2000, "ALPHA: first"),
+            make_cue(2, 2100, 4000, "BETA: second"),
+        ],
+        known_speakers={"ALPHA", "BETA"},
+    )
     mapping = pipeline._speaker_voice_map(units, "piper", None, None, True, piper_models=["only.onnx"])
     assert set(mapping.values()) == {"only.onnx"}
     assert "shares it" in capsys.readouterr().out

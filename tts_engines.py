@@ -47,7 +47,7 @@ __all__ = [
     "order_piper_models",
 ]
 
-CACHE_VERSION = 2              # bump to invalidate stale cached renders
+CACHE_VERSION = 2  # bump to invalidate stale cached renders
 
 # Piper's duration predictor is stochastic: its noise (``noise_w``) is what makes a line
 # come out a few percent longer or shorter each time. Setting it to zero removes the
@@ -70,13 +70,42 @@ AUTO_VOICES = {
 }
 
 _FEMALE_CUES = [
-    "woman", "women", "female", "ladies", "girlfriend", "wife", "mom", "mother",
-    "daughter", "grandma", "actress", "femme", "makeup", "goddess", "queens",
-    "princess", "damsel",
+    "woman",
+    "women",
+    "female",
+    "ladies",
+    "girlfriend",
+    "wife",
+    "mom",
+    "mother",
+    "daughter",
+    "grandma",
+    "actress",
+    "femme",
+    "makeup",
+    "goddess",
+    "queens",
+    "princess",
+    "damsel",
 ]
 _MALE_CUES = [
-    "man", "men", "male", "guy", "boy", "boyfriend", "husband", "dad", "father",
-    "son", "grandpa", "actor", "gentleman", "bros", "dude", "brother", "stallion",
+    "man",
+    "men",
+    "male",
+    "guy",
+    "boy",
+    "boyfriend",
+    "husband",
+    "dad",
+    "father",
+    "son",
+    "grandpa",
+    "actor",
+    "gentleman",
+    "bros",
+    "dude",
+    "brother",
+    "stallion",
 ]
 
 # ---------------------------------------------------------------------- piper
@@ -90,9 +119,9 @@ PIPER_DEFAULT_DIR = "models"
 
 # ------------------------------------------------------------- calibrations
 
-EDGE_MS_PER_CHAR = 67.0        # edge_tts at +0%
+EDGE_MS_PER_CHAR = 67.0  # edge_tts at +0%
 EDGE_MS_PER_CHAR_SLOPE = -52.0  # per +100% rate
-PYTTSX3_MS_PER_CHAR = 56.0     # SAPI at its base WPM
+PYTTSX3_MS_PER_CHAR = 56.0  # SAPI at its base WPM
 
 
 def parse_rate_pct(rate) -> int:
@@ -208,13 +237,14 @@ def find_piper_model(explicit: str = None, prefer_lang: str = None) -> str | Non
 
 # ------------------------------------------------------------------- engines
 
+
 class TTSEngine:
     """One text-to-speech backend, addressed through a dimensionless speed."""
 
     name = "base"
     label = "base"
-    is_async = True          # False -> render() blocks and is run in a thread
-    needs_network = False    # True -> probed before the run (installed != reachable)
+    is_async = True  # False -> render() blocks and is run in a thread
+    needs_network = False  # True -> probed before the run (installed != reachable)
 
     def __init__(self, *, base_speed: float = 1.0, max_speed: float = 1.3):
         self.base_speed = max(1e-6, float(base_speed))
@@ -255,14 +285,14 @@ class EdgeEngine(TTSEngine):
     label = "edge_tts (neural, online)"
     needs_network = True
 
-    def __init__(self, *, base_speed: float = 1.0, max_speed: float = 1.3, retries: int = 2,
-                 proxy: str = None):
+    def __init__(self, *, base_speed: float = 1.0, max_speed: float = 1.3, retries: int = 2, proxy: str = None):
         super().__init__(base_speed=base_speed, max_speed=max_speed)
         self.retries = max(1, int(retries))
         # Microsoft refuses the handshake from some networks/IP ranges outright. A
         # proxy is the way out, so it is honoured from the flag, then the environment.
-        self.proxy = (proxy or os.getenv("EDGE_TTS_PROXY") or os.getenv("HTTPS_PROXY")
-                      or os.getenv("https_proxy") or None)
+        self.proxy = (
+            proxy or os.getenv("EDGE_TTS_PROXY") or os.getenv("HTTPS_PROXY") or os.getenv("https_proxy") or None
+        )
 
     def available(self) -> tuple[bool, str]:
         if importlib.util.find_spec("edge_tts") is None:
@@ -288,16 +318,16 @@ class EdgeEngine(TTSEngine):
         backoff = 1.0
         for attempt in range(self.retries):
             try:
-                comm = edge_tts.Communicate(text, voice, rate=self._fmt(speed),
-                                            volume="+0%", pitch="+0Hz",
-                                            proxy=self.proxy)
+                comm = edge_tts.Communicate(
+                    text, voice, rate=self._fmt(speed), volume="+0%", pitch="+0Hz", proxy=self.proxy
+                )
                 await comm.save(out_path)
                 if os.path.exists(out_path) and os.path.getsize(out_path) > 0:
                     return True
             except Exception as e:
                 print(f"  edge_tts render failed: {type(e).__name__}: {str(e)[:120]}")
                 with contextlib.suppress(OSError):
-                    os.remove(out_path)      # never leave a partial render behind
+                    os.remove(out_path)  # never leave a partial render behind
             if attempt < self.retries - 1:
                 await asyncio.sleep(backoff * (attempt + 1))
         return False
@@ -311,8 +341,15 @@ class PiperEngine(TTSEngine):
     is_async = False
     _local = threading.local()
 
-    def __init__(self, *, model: str, base_speed: float = 1.0, max_speed: float = 1.3,
-                 noise_scale: float = None, noise_w: float = None):
+    def __init__(
+        self,
+        *,
+        model: str,
+        base_speed: float = 1.0,
+        max_speed: float = 1.3,
+        noise_scale: float = None,
+        noise_w: float = None,
+    ):
         natural_max = 1.0 / PIPER_MIN_LENGTH_SCALE
         super().__init__(base_speed=base_speed, max_speed=min(max_speed, natural_max))
         self.model = model
@@ -330,8 +367,7 @@ class PiperEngine(TTSEngine):
         if importlib.util.find_spec("piper") is None:
             return False, "piper-tts is not installed (pip install piper-tts)"
         if not self.model or not os.path.exists(self.model):
-            return False, ("no piper voice model found; pass --piper-model or put a "
-                           "*.onnx voice in models/")
+            return False, ("no piper voice model found; pass --piper-model or put a *.onnx voice in models/")
         return True, "ok"
 
     def ms_per_char(self, speed: float) -> float:
@@ -352,6 +388,7 @@ class PiperEngine(TTSEngine):
         voice = cache.get(model_path)
         if voice is None:
             from piper import PiperVoice
+
             voice = PiperVoice.load(model_path)
             cache[model_path] = voice
         return voice
@@ -368,9 +405,9 @@ class PiperEngine(TTSEngine):
         tmp_wav = None
         try:
             pv = self._voice_for_thread(model_path)
-            config = SynthesisConfig(length_scale=length_scale,
-                                     noise_scale=self.noise_scale,
-                                     noise_w_scale=self.noise_w)
+            config = SynthesisConfig(
+                length_scale=length_scale, noise_scale=self.noise_scale, noise_w_scale=self.noise_w
+            )
             chunks = list(pv.synthesize(text, syn_config=config))
             if not chunks:
                 return False
@@ -399,8 +436,7 @@ class Pyttsx3Engine(TTSEngine):
     label = "pyttsx3 (SAPI5, offline)"
     is_async = False
 
-    def __init__(self, *, base_wpm: int = 165, max_wpm: int = 280, base_speed: float = 1.0,
-                 max_speed: float = 1.3):
+    def __init__(self, *, base_wpm: int = 165, max_wpm: int = 280, base_speed: float = 1.0, max_speed: float = 1.3):
         super().__init__(base_speed=base_speed, max_speed=min(max_speed, max_wpm / base_wpm))
         self.base_wpm = int(base_wpm)
         self.max_wpm = int(max_wpm)
@@ -418,6 +454,7 @@ class Pyttsx3Engine(TTSEngine):
     def _get_engine(self):
         if self._engine is None:
             import pyttsx3
+
             self._engine = pyttsx3.init()
         return self._engine
 
@@ -439,7 +476,7 @@ class Pyttsx3Engine(TTSEngine):
 
     def render(self, text: str, voice: str, speed: float, out_path: str) -> bool:
         wpm = max(self.base_wpm, min(self.max_wpm, int(round(self.base_wpm * speed))))
-        with self._lock:            # one SAPI engine, one render at a time
+        with self._lock:  # one SAPI engine, one render at a time
             try:
                 engine = self._get_engine()
                 engine.setProperty("rate", wpm)
@@ -492,14 +529,16 @@ def build_chain(
 
     def make(name: str) -> TTSEngine:
         if name == "edge_tts":
-            return EdgeEngine(base_speed=base_speed, max_speed=max_speed,
-                              retries=edge_retries, proxy=edge_proxy)
+            return EdgeEngine(base_speed=base_speed, max_speed=max_speed, retries=edge_retries, proxy=edge_proxy)
         if name == "piper":
-            return PiperEngine(model=piper_model, base_speed=base_speed,
-                               max_speed=natural_ceiling,
-                               noise_scale=piper_noise, noise_w=piper_noise_w)
-        return Pyttsx3Engine(base_wpm=base_wpm, max_wpm=max_wpm,
-                             base_speed=base_speed, max_speed=natural_ceiling)
+            return PiperEngine(
+                model=piper_model,
+                base_speed=base_speed,
+                max_speed=natural_ceiling,
+                noise_scale=piper_noise,
+                noise_w=piper_noise_w,
+            )
+        return Pyttsx3Engine(base_wpm=base_wpm, max_wpm=max_wpm, base_speed=base_speed, max_speed=natural_ceiling)
 
     order = list(AUTO_ORDER)
     if requested != "auto":
@@ -574,10 +613,8 @@ async def filter_reachable(chain, out_dir: str):
         else:
             hint = ""
             if engine.name == "edge_tts" and not getattr(engine, "proxy", None):
-                hint = ("  (if a proxy or VPN is available, pass --edge-proxy URL "
-                        "or set HTTPS_PROXY)")
-            print(f"  {engine.name}: unreachable (endpoint refused); skipping it for this "
-                  f"run{hint}")
+                hint = "  (if a proxy or VPN is available, pass --edge-proxy URL or set HTTPS_PROXY)"
+            print(f"  {engine.name}: unreachable (endpoint refused); skipping it for this run{hint}")
     return reachable or chain
 
 
@@ -595,6 +632,7 @@ def first_guess_speed(engine: TTSEngine, text: str, window_ms: float) -> float:
 
 # --------------------------------------------------------------------- cache
 
+
 class RenderCache:
     """Content-addressed cache of rendered lines, so re-runs and long jobs resume.
 
@@ -606,8 +644,9 @@ class RenderCache:
 
     def __init__(self, directory: str = None, enabled: bool = True):
         self.enabled = enabled
-        self.directory = os.path.abspath(directory or os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), ".tts_cache"))
+        self.directory = os.path.abspath(
+            directory or os.path.join(os.path.dirname(os.path.abspath(__file__)), ".tts_cache")
+        )
         self.hits = 0
         self.misses = 0
         if self.enabled:
@@ -627,7 +666,7 @@ class RenderCache:
                 if os.path.getsize(path) > 0:
                     return path
             except OSError:
-                continue                 # missing, locked or unreadable: treat as a miss
+                continue  # missing, locked or unreadable: treat as a miss
         return None
 
     def get(self, key: str) -> str | None:
@@ -674,8 +713,7 @@ class RenderCache:
 
     @property
     def stats(self) -> dict:
-        return {"enabled": self.enabled, "directory": self.directory,
-                "hits": self.hits, "misses": self.misses}
+        return {"enabled": self.enabled, "directory": self.directory, "hits": self.hits, "misses": self.misses}
 
     def clear(self) -> int:
         removed = 0

@@ -62,7 +62,7 @@ def _frames(samples: np.ndarray, sample_rate: int, frame_ms: int = 40, hop_ms: i
         yield samples, hop
         return
     for start in range(0, len(samples) - size + 1, hop):
-        yield samples[start:start + size], start
+        yield samples[start : start + size], start
 
 
 def frame_pitch(audio: AudioSegment, fmin: int = 60, fmax: int = 400) -> dict:
@@ -73,8 +73,15 @@ def frame_pitch(audio: AudioSegment, fmin: int = 60, fmax: int = 400) -> dict:
     """
     samples, sample_rate = _to_samples(audio)
     if len(samples) == 0:
-        return {"median_f0_hz": None, "p10_f0_hz": None, "p90_f0_hz": None,
-                "semitones": None, "voiced_pct": 0.0, "silent_pct": 100.0, "frames": 0}
+        return {
+            "median_f0_hz": None,
+            "p10_f0_hz": None,
+            "p90_f0_hz": None,
+            "semitones": None,
+            "voiced_pct": 0.0,
+            "silent_pct": 100.0,
+            "frames": 0,
+        }
 
     min_lag = max(2, int(sample_rate / fmax))
     max_lag = int(sample_rate / fmin)
@@ -83,12 +90,12 @@ def frame_pitch(audio: AudioSegment, fmin: int = 60, fmax: int = 400) -> dict:
     for frame, _start in _frames(samples, sample_rate):
         total += 1
         frame = frame - frame.mean()
-        rms = float(np.sqrt(np.mean(frame ** 2))) if len(frame) else 0.0
+        rms = float(np.sqrt(np.mean(frame**2))) if len(frame) else 0.0
         if rms < _SILENCE_RMS:
             silent += 1
             continue
         windowed = frame * np.hanning(len(frame))
-        corr = np.correlate(windowed, windowed, mode="full")[len(frame) - 1:]
+        corr = np.correlate(windowed, windowed, mode="full")[len(frame) - 1 :]
         if corr[0] <= 0 or max_lag >= len(corr):
             continue
         window = corr[min_lag:max_lag]
@@ -101,7 +108,7 @@ def frame_pitch(audio: AudioSegment, fmin: int = 60, fmax: int = 400) -> dict:
         # Parabolic refinement around the peak for sub-sample resolution.
         if 0 < lag < len(corr) - 1:
             a, b, c = corr[lag - 1], corr[lag], corr[lag + 1]
-            denom = (a - 2 * b + c)
+            denom = a - 2 * b + c
             offset = 0.5 * (a - c) / denom if denom else 0.0
             lag = lag + max(-1.0, min(1.0, offset))
         if lag > 0:
@@ -109,9 +116,15 @@ def frame_pitch(audio: AudioSegment, fmin: int = 60, fmax: int = 400) -> dict:
             pitches.append(sample_rate / lag)
 
     if not pitches:
-        return {"median_f0_hz": None, "p10_f0_hz": None, "p90_f0_hz": None,
-                "semitones": None, "voiced_pct": 0.0,
-                "silent_pct": round(100.0 * silent / max(1, total), 1), "frames": total}
+        return {
+            "median_f0_hz": None,
+            "p10_f0_hz": None,
+            "p90_f0_hz": None,
+            "semitones": None,
+            "voiced_pct": 0.0,
+            "silent_pct": round(100.0 * silent / max(1, total), 1),
+            "frames": total,
+        }
 
     p10, p90 = (float(v) for v in np.percentile(pitches, [10, 90]))
     semitones = 12.0 * math.log2(p90 / p10) if p10 > 0 else None
@@ -147,8 +160,17 @@ def clipped_percent(audio: AudioSegment, min_run: int = 3, threshold: float = 0.
 
 def measure_loudness_file(path: str) -> dict | None:
     """Integrated loudness and true peak straight from ffmpeg's loudnorm pass."""
-    cmd = ["ffmpeg", "-hide_banner", "-i", path, "-af",
-           "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"]
+    cmd = [
+        "ffmpeg",
+        "-hide_banner",
+        "-i",
+        path,
+        "-af",
+        "loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json",
+        "-f",
+        "null",
+        "-",
+    ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError):
@@ -158,6 +180,7 @@ def measure_loudness_file(path: str) -> dict | None:
         return None
     try:
         import json
+
         data = json.loads(match.group(0))
         return {"lufs": float(data["input_i"]), "true_peak_db": float(data["input_tp"])}
     except (ValueError, KeyError, TypeError):
@@ -203,7 +226,7 @@ def voice_metrics(audio: AudioSegment, words: int = None, elapsed_s: float = Non
     metrics["expressiveness"] = expressiveness_label(pitch["semitones"])
     if words:
         metrics["words_per_minute"] = round(words / voiced_s * 60.0, 1) if voiced_s > 0 else None
-        metrics["ms_per_char"] = None            # filled by the caller, which knows the text
+        metrics["ms_per_char"] = None  # filled by the caller, which knows the text
     if elapsed_s and elapsed_s > 0:
         metrics["realtime_factor"] = round(duration_s / elapsed_s, 2)
     return metrics

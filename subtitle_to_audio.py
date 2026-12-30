@@ -133,7 +133,7 @@ def _load_lexicon_file(path: str) -> dict:
     except (OSError, ValueError) as e:
         raise SystemExit(f"--lexicon: cannot read {path}: {e}") from e
     if not isinstance(data, dict):
-        raise SystemExit("--lexicon: expected a JSON object of {\"word\": \"replacement\"}")
+        raise SystemExit('--lexicon: expected a JSON object of {"word": "replacement"}')
     return {str(k): str(v) for k, v in data.items()}
 
 
@@ -145,116 +145,169 @@ def build_parser() -> argparse.ArgumentParser:
             "(edge_tts), an offline neural voice (piper) or an offline SAPI voice."
         )
     )
-    parser.add_argument("subtitle", nargs="?",
-                        help="subtitle file (.srt, .vtt, .ass, .ssa, .sub, .txt)")
-    parser.add_argument("-p", "--path",
-                        help="same as the positional path (kept for scripts)")
-    parser.add_argument("-f", "--format", choices=list(FORMATS), default="m4a",
-                        help="output audio format (default: m4a)")
-    parser.add_argument("--output-dir",
-                        help="directory for generated audio (default: beside the subtitle)")
-    parser.add_argument("--preview", nargs="?", type=int, const=3, metavar="N",
-                        help="speak only the first N cues (default 3) so a long file can be "
-                             "checked in seconds; writes <name>.preview.<ext>")
-    parser.add_argument("--voices", action="store_true",
-                        help="list the voices available on this machine and exit")
-    parser.add_argument("--guide", action="store_true",
-                        help="print every option on one page and exit")
+    parser.add_argument("subtitle", nargs="?", help="subtitle file (.srt, .vtt, .ass, .ssa, .sub, .txt)")
+    parser.add_argument("-p", "--path", help="same as the positional path (kept for scripts)")
+    parser.add_argument(
+        "-f", "--format", choices=list(FORMATS), default="m4a", help="output audio format (default: m4a)"
+    )
+    parser.add_argument("--output-dir", help="directory for generated audio (default: beside the subtitle)")
+    parser.add_argument(
+        "--preview",
+        nargs="?",
+        type=int,
+        const=3,
+        metavar="N",
+        help="speak only the first N cues (default 3) so a long file can be "
+        "checked in seconds; writes <name>.preview.<ext>",
+    )
+    parser.add_argument("--voices", action="store_true", help="list the voices available on this machine and exit")
+    parser.add_argument("--guide", action="store_true", help="print every option on one page and exit")
 
     voices = parser.add_argument_group("voices")
-    voices.add_argument("--engine", choices=["auto", *ENGINE_CLASSES], default="auto",
-                        help="TTS engine; auto tries edge_tts, then piper, then pyttsx3")
-    voices.add_argument("--voice", default=EDGE_VOICE_DEFAULT,
-                        help=f"edge_tts voice ShortName (default: {EDGE_VOICE_DEFAULT})")
-    voices.add_argument("--piper-model",
-                        help="path to a piper .onnx voice (default: $PIPER_MODEL or models/*.onnx)")
-    voices.add_argument("--piper-noise", type=float,
-                        help="piper expressiveness: higher is livelier and less stable "
-                             "(model default is usually 0.667)")
-    voices.add_argument("--piper-noise-w", type=float,
-                        help="piper timing noise: higher varies the rhythm more "
-                             "(model default is usually 0.8)")
-    voices.add_argument("--edge-proxy",
-                        help="proxy URL for the online engine, for networks Microsoft "
-                             "refuses (else $EDGE_TTS_PROXY / $HTTPS_PROXY)")
-    voices.add_argument("--deterministic", action="store_true",
-                        help="turn piper's duration noise off so re-runs come out the same "
-                             "(add --piper-noise 0 for byte-identical audio)")
-    voices.add_argument("--gender", choices=["male", "female"], default="female",
-                        help="gender hint for the fallback voice (default: female)")
-    voices.add_argument("--auto-voice", action="store_true",
-                        help="pick the voice from the subtitle text instead of --voice")
-    voices.add_argument("--speaker-voices", action="append", metavar="NAME=VOICE",
-                        help="per-speaker voice, repeatable or comma separated "
-                             "(edge ShortName or piper .onnx path)")
-    voices.add_argument("--auto-speakers", action="store_true",
-                        help="detect \"NAME:\" tags and rotate voices between speakers")
+    voices.add_argument(
+        "--engine",
+        choices=["auto", *ENGINE_CLASSES],
+        default="auto",
+        help="TTS engine; auto tries edge_tts, then piper, then pyttsx3",
+    )
+    voices.add_argument(
+        "--voice", default=EDGE_VOICE_DEFAULT, help=f"edge_tts voice ShortName (default: {EDGE_VOICE_DEFAULT})"
+    )
+    voices.add_argument("--piper-model", help="path to a piper .onnx voice (default: $PIPER_MODEL or models/*.onnx)")
+    voices.add_argument(
+        "--piper-noise",
+        type=float,
+        help="piper expressiveness: higher is livelier and less stable (model default is usually 0.667)",
+    )
+    voices.add_argument(
+        "--piper-noise-w",
+        type=float,
+        help="piper timing noise: higher varies the rhythm more (model default is usually 0.8)",
+    )
+    voices.add_argument(
+        "--edge-proxy",
+        help="proxy URL for the online engine, for networks Microsoft refuses (else $EDGE_TTS_PROXY / $HTTPS_PROXY)",
+    )
+    voices.add_argument(
+        "--deterministic",
+        action="store_true",
+        help="turn piper's duration noise off so re-runs come out the same "
+        "(add --piper-noise 0 for byte-identical audio)",
+    )
+    voices.add_argument(
+        "--gender",
+        choices=["male", "female"],
+        default="female",
+        help="gender hint for the fallback voice (default: female)",
+    )
+    voices.add_argument(
+        "--auto-voice", action="store_true", help="pick the voice from the subtitle text instead of --voice"
+    )
+    voices.add_argument(
+        "--speaker-voices",
+        action="append",
+        metavar="NAME=VOICE",
+        help="per-speaker voice, repeatable or comma separated (edge ShortName or piper .onnx path)",
+    )
+    voices.add_argument(
+        "--auto-speakers", action="store_true", help='detect "NAME:" tags and rotate voices between speakers'
+    )
 
     speaking = parser.add_argument_group("speaking rate")
-    speaking.add_argument("--base-rate", default="+0%",
-                          help="natural starting rate; fitting never goes below it (default: +0%%)")
-    speaking.add_argument("--max-rate", type=int, default=30,
-                          help="fastest rate the fitter may use, in percent (default: 30)")
-    speaking.add_argument("--pyttsx3-rate", type=int, default=165,
-                          help="pyttsx3 base rate in words per minute (default: 165)")
-    speaking.add_argument("--max-wpm", type=int, default=280,
-                          help="pyttsx3 ceiling in words per minute (default: 280)")
-    speaking.add_argument("--max-speed", type=float, default=1.25,
-                          help="cap on the last-resort safety atempo (1.0 = none, default: 1.25)")
-    speaking.add_argument("--no-stretch", action="store_true",
-                          help="disable the safety atempo entirely")
-    speaking.add_argument("--stretch-tolerance", type=float, default=0.05,
-                          help="a line within this fraction of its window counts as fitting (default: 0.05)")
-    speaking.add_argument("--fit-attempts", type=int, default=3,
-                          help="renders per line while fitting the rate (default: 3)")
-    speaking.add_argument("--tts-retries", type=int, default=2,
-                          help="attempts per line for an online engine (default: 2)")
+    speaking.add_argument(
+        "--base-rate", default="+0%", help="natural starting rate; fitting never goes below it (default: +0%%)"
+    )
+    speaking.add_argument(
+        "--max-rate", type=int, default=30, help="fastest rate the fitter may use, in percent (default: 30)"
+    )
+    speaking.add_argument(
+        "--pyttsx3-rate", type=int, default=165, help="pyttsx3 base rate in words per minute (default: 165)"
+    )
+    speaking.add_argument("--max-wpm", type=int, default=280, help="pyttsx3 ceiling in words per minute (default: 280)")
+    speaking.add_argument(
+        "--max-speed", type=float, default=1.25, help="cap on the last-resort safety atempo (1.0 = none, default: 1.25)"
+    )
+    speaking.add_argument("--no-stretch", action="store_true", help="disable the safety atempo entirely")
+    speaking.add_argument(
+        "--stretch-tolerance",
+        type=float,
+        default=0.05,
+        help="a line within this fraction of its window counts as fitting (default: 0.05)",
+    )
+    speaking.add_argument(
+        "--fit-attempts", type=int, default=3, help="renders per line while fitting the rate (default: 3)"
+    )
+    speaking.add_argument(
+        "--tts-retries", type=int, default=2, help="attempts per line for an online engine (default: 2)"
+    )
 
     timeline = parser.add_argument_group("timeline")
-    timeline.add_argument("--overflow", choices=list(OVERFLOWS), default="cut",
-                          help="a line that still overruns: cut it, let it bleed past the cue, "
-                               "or compress it to fit (default: cut)")
-    timeline.add_argument("--max-compress", type=float, default=8.0,
-                          help="speed-up ceiling for --overflow compress before it trims "
-                               "(default: 8.0)")
-    timeline.add_argument("--overlap", choices=list(OVERLAPS), default="mix",
-                          help="overlapping cues: mix, trim the earlier one, or shift the later one")
-    timeline.add_argument("--no-stitch", action="store_true",
-                          help="do not merge sentences split across consecutive cues")
+    timeline.add_argument(
+        "--overflow",
+        choices=list(OVERFLOWS),
+        default="cut",
+        help="a line that still overruns: cut it, let it bleed past the cue, or compress it to fit (default: cut)",
+    )
+    timeline.add_argument(
+        "--max-compress",
+        type=float,
+        default=8.0,
+        help="speed-up ceiling for --overflow compress before it trims (default: 8.0)",
+    )
+    timeline.add_argument(
+        "--overlap",
+        choices=list(OVERLAPS),
+        default="mix",
+        help="overlapping cues: mix, trim the earlier one, or shift the later one",
+    )
+    timeline.add_argument(
+        "--no-stitch", action="store_true", help="do not merge sentences split across consecutive cues"
+    )
 
     audio = parser.add_argument_group("audio")
-    audio.add_argument("--no-normalize", action="store_true",
-                       help="keep the raw subtitle text (no tag stripping or expansion)")
-    audio.add_argument("--no-level", action="store_true",
-                       help="skip per-line loudness levelling")
-    audio.add_argument("--no-loudnorm", action="store_true",
-                       help="skip the two-pass EBU R128 pass on the export")
+    audio.add_argument(
+        "--no-normalize", action="store_true", help="keep the raw subtitle text (no tag stripping or expansion)"
+    )
+    audio.add_argument("--no-level", action="store_true", help="skip per-line loudness levelling")
+    audio.add_argument("--no-loudnorm", action="store_true", help="skip the two-pass EBU R128 pass on the export")
     audio.add_argument("--music", help="background music file, looped and ducked under the voice")
-    audio.add_argument("--music-volume", type=float, default=0.25,
-                       help="music level before ducking, 0.0-1.0 (default: 0.25)")
-    audio.add_argument("--lexicon", help="JSON file of pronunciation overrides {\"word\": \"replacement\"}")
-    audio.add_argument("--say", action="append", metavar="WORD=REPLACEMENT",
-                       help="pronunciation override, repeatable or comma separated")
+    audio.add_argument(
+        "--music-volume", type=float, default=0.25, help="music level before ducking, 0.0-1.0 (default: 0.25)"
+    )
+    audio.add_argument("--lexicon", help='JSON file of pronunciation overrides {"word": "replacement"}')
+    audio.add_argument(
+        "--say",
+        action="append",
+        metavar="WORD=REPLACEMENT",
+        help="pronunciation override, repeatable or comma separated",
+    )
 
     speed = parser.add_argument_group("performance")
-    speed.add_argument("--concurrency", type=int,
-                       help="lines to render in parallel (default: auto - 4 for a network "
-                            "engine, 1 for CPU-bound engines like piper)")
+    speed.add_argument(
+        "--concurrency",
+        type=int,
+        help="lines to render in parallel (default: auto - 4 for a network engine, 1 for CPU-bound engines like piper)",
+    )
     speed.add_argument("--cache-dir", help="render cache directory (default: ./.tts_cache)")
     speed.add_argument("--no-cache", action="store_true", help="disable the render cache")
-    speed.add_argument("--clear-cache", action="store_true",
-                       help="empty the render cache and exit")
-    speed.add_argument("--fallback-after", type=int, default=1,
-                       help="failures before an engine is dropped for the rest of the run (default: 1)")
+    speed.add_argument("--clear-cache", action="store_true", help="empty the render cache and exit")
+    speed.add_argument(
+        "--fallback-after",
+        type=int,
+        default=1,
+        help="failures before an engine is dropped for the rest of the run (default: 1)",
+    )
 
     report = parser.add_argument_group("reporting")
-    report.add_argument("--metrics", action="store_true",
-                        help="measure speech-onset alignment in the final audio")
+    report.add_argument("--metrics", action="store_true", help="measure speech-onset alignment in the final audio")
     report.add_argument("--report", dest="report_path", help="write the JSON quality report here")
     report.add_argument(
-        "--strict", action="store_true",
-        help=(f"exit {EXIT_STRICT_FAILED} if the run degraded (cuts, bleeds, engine "
-              "fallback, wrong duration or poor alignment)"),
+        "--strict",
+        action="store_true",
+        help=(
+            f"exit {EXIT_STRICT_FAILED} if the run degraded (cuts, bleeds, engine "
+            "fallback, wrong duration or poor alignment)"
+        ),
     )
     return parser
 
@@ -263,8 +316,7 @@ def _list_voices() -> int:
     """Say what this machine can actually speak with, without rendering anything."""
     print("Engines")
     for name, engine_class in ENGINE_CLASSES.items():
-        engine = (engine_class(model=find_piper_model()) if name == "piper"
-                  else engine_class())
+        engine = engine_class(model=find_piper_model()) if name == "piper" else engine_class()
         ok, reason = engine.available()
         print(f"  {name:9s} {'available  ' if ok else 'unavailable'}: {reason}")
 
@@ -284,6 +336,7 @@ def _list_voices() -> int:
 
     try:
         import pyttsx3
+
         engine = pyttsx3.init()
         print("\npyttsx3 (offline SAPI/espeak) voices")
         for voice in engine.getProperty("voices") or []:
@@ -310,7 +363,7 @@ def _make_output_unicode_safe() -> None:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
-        except (AttributeError, ValueError, OSError):   # not a TextIOWrapper
+        except (AttributeError, ValueError, OSError):  # not a TextIOWrapper
             continue
 
 
@@ -337,9 +390,11 @@ def main(argv=None) -> int:
 
     if shutil.which("ffmpeg") is None:
         print("Error: ffmpeg is required (time compression, loudness, m4a export).")
-        print("  Windows: winget install --id Gyan.FFmpeg.Shared --exact   |   "
-              "macOS: brew install ffmpeg   |   "
-              "Linux: sudo apt install ffmpeg")
+        print(
+            "  Windows: winget install --id Gyan.FFmpeg.Shared --exact   |   "
+            "macOS: brew install ffmpeg   |   "
+            "Linux: sudo apt install ffmpeg"
+        )
         return EXIT_SETUP_ERROR
 
     if args.music and not os.path.exists(args.music):

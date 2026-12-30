@@ -32,7 +32,7 @@ IMPOSSIBLE = (
 def write_overflow_srt(path):
     cues = [
         (0, 2_500, "Short and comfortable."),
-        (2_600, 4_100, IMPOSSIBLE),        # ~290 chars in 1.5 s: cannot possibly fit
+        (2_600, 4_100, IMPOSSIBLE),  # ~290 chars in 1.5 s: cannot possibly fit
         (4_200, 7_000, "And then it was over."),
     ]
 
@@ -46,8 +46,7 @@ def run(tmp_path, policy, extra=()):
     report = str(tmp_path / f"report_{policy}.json")
     wav = str(tmp_path / f"overflow_{policy}.wav")
 
-    proc = run_cli(["-p", srt, "-f", "wav", "--overflow", policy,
-                    "--report", report, *extra])
+    proc = run_cli(["-p", srt, "-f", "wav", "--overflow", policy, "--report", report, *extra])
     assert proc.returncode == 0, proc.stdout + proc.stderr
     with open(report, encoding="utf-8") as f:
         return json.load(f), total, wav, proc.stdout + proc.stderr
@@ -87,7 +86,7 @@ def test_bleed_keeps_the_whole_line_and_overruns(tmp_path):
 def test_compress_fits_the_line_with_atempo(tmp_path):
     report, total, wav, _ = run(tmp_path, "compress")
     assert report["compressed"] == 1
-    assert report["cuts"]["count"] == 0          # nothing needed dropping
+    assert report["cuts"]["count"] == 0  # nothing needed dropping
     assert report["final_ms"] == total
     unit = next(u for u in report["units_detail"] if any(t.startswith("COMPRESS") for t in u["tags"]))
     # it really fits now: the window is essentially filled and nothing overran it

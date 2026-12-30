@@ -17,6 +17,7 @@ from tests.conftest import needs_ffmpeg
 
 def cue(index, start, end, text):
     from subtitle_io import Cue
+
     return Cue(index=index, start_ms=start, end_ms=end, text=text)
 
 
@@ -26,15 +27,18 @@ def groups(units):
 
 # ------------------------------------------------------------ cue stitching
 
+
 def test_continuation_is_stitched():
-    units = pc.build_units([
-        cue(1, 0, 2000, "We can still make the crossing"),
-        cue(2, 2200, 4000, "if nobody panics before dawn."),
-    ])
+    units = pc.build_units(
+        [
+            cue(1, 0, 2000, "We can still make the crossing"),
+            cue(2, 2200, 4000, "if nobody panics before dawn."),
+        ]
+    )
     assert groups(units) == [(1, 2)]
     assert units[0].stitched
     assert units[0].text == "We can still make the crossing if nobody panics before dawn."
-    assert units[0].window_ms == 4000          # covers both cues, including the gap
+    assert units[0].window_ms == 4000  # covers both cues, including the gap
 
 
 def test_sentence_end_never_stitched():
@@ -92,14 +96,18 @@ def test_stitch_disabled_keeps_every_cue_separate():
 
 def test_every_cue_is_covered_exactly_once():
     cues = [
-        cue(1, 0, 1000, "one"), cue(2, 1000, 2000, "two."), cue(3, 2100, 3000, "three"),
-        cue(4, 3100, 4000, "four"), cue(5, 9000, 9500, "five."),
+        cue(1, 0, 1000, "one"),
+        cue(2, 1000, 2000, "two."),
+        cue(3, 2100, 3000, "three"),
+        cue(4, 3100, 4000, "four"),
+        cue(5, 9000, 9500, "five."),
     ]
     units = pc.build_units(cues)
     assert [c.index for u in units for c in u.cues] == [c.index for c in cues]
 
 
 # ------------------------------------------------------------------ speakers
+
 
 def test_speaker_detection_requires_a_known_or_auto_label():
     assert pc.speaker_of("NARRATOR: the end is near") == ""
@@ -109,8 +117,7 @@ def test_speaker_detection_requires_a_known_or_auto_label():
 
 
 def test_speaker_label_is_not_spoken():
-    unit = pc.build_units([cue(1, 0, 2000, "JENNY: the reactor is holding")],
-                          known_speakers={"JENNY"})[0]
+    unit = pc.build_units([cue(1, 0, 2000, "JENNY: the reactor is holding")], known_speakers={"JENNY"})[0]
     assert unit.speaker == "JENNY"
     assert unit.speak == "the reactor is holding"
     assert unit.text == "JENNY: the reactor is holding"
@@ -133,6 +140,7 @@ def test_speakers_never_stitch_into_each_other():
 
 # ------------------------------------------------------------- overlap policy
 
+
 def test_overlap_mix_leaves_units_alone():
     cues = [cue(1, 0, 3000, "Two contacts."), cue(2, 800, 3800, "Not answering.")]
     units, tags = pc.apply_overlap_policy(pc.build_units(cues), "mix", 3800)
@@ -152,21 +160,25 @@ def test_overlap_shift_moves_the_later_unit():
     cues = [cue(1, 0, 3000, "Two contacts."), cue(2, 800, 3800, "Not answering.")]
     units, tags = pc.apply_overlap_policy(pc.build_units(cues), "shift", 3800)
     assert units[0].start_ms == 0
-    assert units[1].start_ms == 3000 and units[1].end_ms == 6000   # window length kept
+    assert units[1].start_ms == 3000 and units[1].end_ms == 6000  # window length kept
     assert tags == {1: "SHIFT(+2200ms)"}
 
 
 # ------------------------------------------------------------- overflow rules
 
-@pytest.mark.parametrize("overrun, policy, expected", [
-    (-10, "cut", "keep"),
-    (0, "bleed", "keep"),
-    (39, "compress", "keep"),          # inside the inaudible epsilon
-    (41, "cut", "cut"),
-    (500, "bleed", "bleed"),
-    (500, "compress", "compress"),
-    (500, "nonsense", "cut"),
-])
+
+@pytest.mark.parametrize(
+    "overrun, policy, expected",
+    [
+        (-10, "cut", "keep"),
+        (0, "bleed", "keep"),
+        (39, "compress", "keep"),  # inside the inaudible epsilon
+        (41, "cut", "cut"),
+        (500, "bleed", "bleed"),
+        (500, "compress", "compress"),
+        (500, "nonsense", "cut"),
+    ],
+)
 def test_decide_overflow(overrun, policy, expected):
     assert pc.decide_overflow(overrun, policy) == expected
 
@@ -177,6 +189,7 @@ def test_format_timestamp():
 
 
 # ---------------------------------------------------------------- rate fitting
+
 
 def test_curve_k_fits_two_points():
     assert pc.curve_k(1.0, 2000, 1.3, 800) == pytest.approx(3.49, abs=0.05)
@@ -198,6 +211,7 @@ def test_solve_rate_walks_back_from_an_overlong_take():
 
 
 # ------------------------------------------------------------------- engines
+
 
 def test_engines_share_the_speed_abstraction():
     edge = te.EdgeEngine(base_speed=1.0, max_speed=1.3)
@@ -257,8 +271,7 @@ def test_offline_engines_keep_their_own_ceiling():
     """--max-rate is an edge_tts rate offset; it must not cap piper/pyttsx3, which can
     simply speak faster instead of forcing a cut."""
     try:
-        chain = te.build_chain("auto", max_speed=1.3, piper_model=te.find_piper_model(),
-                               verbose=False)
+        chain = te.build_chain("auto", max_speed=1.3, piper_model=te.find_piper_model(), verbose=False)
     except RuntimeError:
         pytest.skip("no TTS engine available")
     for engine in chain:
@@ -286,6 +299,7 @@ def test_unknown_engine_is_rejected():
 
 # ------------------------------------------------------------------ the cache
 
+
 def test_cache_roundtrip_and_key_isolation(tmp_path):
     cache = te.RenderCache(str(tmp_path / "cache"))
     segment = Sine(440).to_audio_segment(duration=300)
@@ -299,11 +313,11 @@ def test_cache_roundtrip_and_key_isolation(tmp_path):
     assert os.path.exists(stored)
     assert cache.get(stored and key) == stored
 
-    assert cache.key("piper", "voice.onnx", 1.0, "hello there") == key       # stable
-    assert cache.key("piper", "voice.onnx", 1.1, "hello there") != key       # speed matters
-    assert cache.key("edge_tts", "voice.onnx", 1.0, "hello there") != key    # engine matters
-    assert cache.key("piper", "other.onnx", 1.0, "hello there") != key       # voice matters
-    assert cache.key("piper", "voice.onnx", 1.0, "different") != key         # text matters
+    assert cache.key("piper", "voice.onnx", 1.0, "hello there") == key  # stable
+    assert cache.key("piper", "voice.onnx", 1.1, "hello there") != key  # speed matters
+    assert cache.key("edge_tts", "voice.onnx", 1.0, "hello there") != key  # engine matters
+    assert cache.key("piper", "other.onnx", 1.0, "hello there") != key  # voice matters
+    assert cache.key("piper", "voice.onnx", 1.0, "different") != key  # text matters
     assert cache.stats["hits"] == 1 and cache.stats["misses"] == 1
 
 
@@ -329,15 +343,19 @@ def _tiny_wav(tmp_path):
 
 # -------------------------------------------------------------------- lexicon
 
-@pytest.mark.parametrize("text, lexicon, expected", [
-    ("the SQL server is down", {"SQL": "sequel"}, "the sequel server is down"),
-    ("nginx and NGINX", {"nginx": "engine x"}, "engine x and engine x"),
-    ("Kubernetes cluster", {"Kubernetes": "koober-net-eez"}, "koober-net-eez cluster"),
-    ("MongoDB is fine", {"Mongo DB": "mongo d b"}, "MongoDB is fine"),
-    ("SQLite is not SQL", {"SQL": "sequel"}, "SQLite is not sequel"),
-    ("no rules here", {}, "no rules here"),
-    ("hyphen-heavy", {"heavy": "HEAVY"}, "hyphen-heavy"),
-])
+
+@pytest.mark.parametrize(
+    "text, lexicon, expected",
+    [
+        ("the SQL server is down", {"SQL": "sequel"}, "the sequel server is down"),
+        ("nginx and NGINX", {"nginx": "engine x"}, "engine x and engine x"),
+        ("Kubernetes cluster", {"Kubernetes": "koober-net-eez"}, "koober-net-eez cluster"),
+        ("MongoDB is fine", {"Mongo DB": "mongo d b"}, "MongoDB is fine"),
+        ("SQLite is not SQL", {"SQL": "sequel"}, "SQLite is not sequel"),
+        ("no rules here", {}, "no rules here"),
+        ("hyphen-heavy", {"heavy": "HEAVY"}, "hyphen-heavy"),
+    ],
+)
 def test_apply_lexicon(text, lexicon, expected):
     assert apply_lexicon(text, lexicon) == expected
 
@@ -347,6 +365,7 @@ def test_lexicon_prefers_the_longest_match():
 
 
 # ------------------------------------------------------------------ levelling
+
 
 def test_level_segment_lifts_a_quiet_line():
     quiet = Sine(440).to_audio_segment(duration=600).apply_gain(-25)
@@ -379,6 +398,7 @@ def test_level_segment_leaves_silence_alone():
 
 
 # ----------------------------------------------------------- ffmpeg-dependent
+
 
 @needs_ffmpeg
 def test_trim_trailing_silence_shortens_the_clip():
@@ -423,7 +443,9 @@ def test_compress_to_fit_leaves_fitting_audio_alone():
 def _integrated_lufs(path):
     proc = subprocess.run(
         ["ffmpeg", "-i", path, "-af", "ebur128", "-f", "null", "-"],
-        capture_output=True, text=True, timeout=300,
+        capture_output=True,
+        text=True,
+        timeout=300,
     )
     values = re.findall(r"I:\s*(-?\d+\.\d+)\s*LUFS", proc.stderr)
     assert values, proc.stderr[-400:]
@@ -468,8 +490,7 @@ def test_music_bed_is_ducked_under_the_voice(tmp_path):
     music = str(tmp_path / "music.wav")
     bed.export(music, format="wav")
 
-    speech = AudioSegment.silent(duration=4000).overlay(
-        Sine(200).to_audio_segment(duration=1500), position=0)
+    speech = AudioSegment.silent(duration=4000).overlay(Sine(200).to_audio_segment(duration=1500), position=0)
     speech_wav = str(tmp_path / "speech.wav")
     speech.export(speech_wav, format="wav")
 
@@ -478,8 +499,9 @@ def test_music_bed_is_ducked_under_the_voice(tmp_path):
     assert len(AudioSegment.from_wav(mixed)) == pytest.approx(4000, abs=60)
 
     hp = str(tmp_path / "hp.wav")
-    subprocess.run(["ffmpeg", "-y", "-i", mixed, "-af", "highpass=f=4000", hp],
-                   capture_output=True, check=True, timeout=300)
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", mixed, "-af", "highpass=f=4000", hp], capture_output=True, check=True, timeout=300
+    )
     bed_only = AudioSegment.from_wav(hp)
     during_voice = bed_only[200:1300].dBFS
     in_the_gap = bed_only[2500:3800].dBFS

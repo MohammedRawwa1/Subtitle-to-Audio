@@ -62,13 +62,12 @@ def download(url: str, path: str) -> None:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("voices", nargs="*", default=None,
-                        help=f"piper voice name(s) (default: {DEFAULT_VOICE})")
-    parser.add_argument("--pack", action="store_true",
-                        help="install the multi-speaker set instead of a single voice")
+    parser.add_argument("voices", nargs="*", default=None, help=f"piper voice name(s) (default: {DEFAULT_VOICE})")
+    parser.add_argument("--pack", action="store_true", help="install the multi-speaker set instead of a single voice")
     parser.add_argument("--list", action="store_true", help="show what --pack installs")
-    parser.add_argument("--dir", default=os.path.join(PROJECT_ROOT, "models"),
-                        help="destination directory (default: project models/)")
+    parser.add_argument(
+        "--dir", default=os.path.join(PROJECT_ROOT, "models"), help="destination directory (default: project models/)"
+    )
     args = parser.parse_args(argv)
 
     if args.list:
@@ -78,7 +77,7 @@ def main(argv=None) -> int:
 
     names = list(args.voices or ())
     if args.pack or not names:
-        names = (list(PACK) if args.pack else [DEFAULT_VOICE])
+        names = list(PACK) if args.pack else [DEFAULT_VOICE]
 
     os.makedirs(args.dir, exist_ok=True)
     for name in names:

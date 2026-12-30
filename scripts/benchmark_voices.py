@@ -57,9 +57,8 @@ async def render(engine, voice: str, out_path: str) -> float:
     return elapsed
 
 
-async def measure(engine, voice: str, tmp: str, label: str, name: str = None,
-                  repeats: int = 3) -> dict:
-    """    Render a few times and measure: the spread in raw length is the reproducibility."""
+async def measure(engine, voice: str, tmp: str, label: str, name: str = None, repeats: int = 3) -> dict:
+    """Render a few times and measure: the spread in raw length is the reproducibility."""
     # Warm up first: loading the 63 MB voice would otherwise be charged to whichever
     # variant happens to run first and make the realtime column incomparable.
     await render(engine, voice, os.path.join(tmp, f"{label}_warm.wav"))
@@ -101,22 +100,24 @@ def variants(chain):
                 yield spoken, PiperEngine(model=model), spoken
             if engine.noise_w is None:
                 spoken = f"{os.path.basename(engine.model or '').removesuffix('.onnx')} [det]"
-                yield spoken, PiperEngine(model=engine.model,
-                                          noise_w=PIPER_DETERMINISTIC_NOISE_W), spoken
+                yield spoken, PiperEngine(model=engine.model, noise_w=PIPER_DETERMINISTIC_NOISE_W), spoken
         else:
             yield engine.name, engine, None
 
 
 async def main_async(args) -> int:
-    chain = build_chain(args.engines[0] if len(args.engines or []) == 1 else "auto",
-                        piper_model=find_piper_model(), verbose=False)
+    chain = build_chain(
+        args.engines[0] if len(args.engines or []) == 1 else "auto", piper_model=find_piper_model(), verbose=False
+    )
     if args.engines:
         wanted = {name.strip() for name in args.engines}
         chain = [e for e in chain if e.name in wanted]
         if not chain:
             # Measuring some other engine would answer a question nobody asked.
-            print(f"No requested engine is usable: {', '.join(sorted(wanted))} "
-                  f"(install it, and for piper also a voice model)")
+            print(
+                f"No requested engine is usable: {', '.join(sorted(wanted))} "
+                f"(install it, and for piper also a voice model)"
+            )
             return 1
 
     rows = []
@@ -124,8 +125,7 @@ async def main_async(args) -> int:
         for label, engine, spoken in variants(chain):
             voice = engine.resolve_voice(None, args.gender)
             try:
-                rows.append(await measure(engine, voice, tmp, label.replace(" ", "_"),
-                                          spoken, repeats=args.repeat))
+                rows.append(await measure(engine, voice, tmp, label.replace(" ", "_"), spoken, repeats=args.repeat))
             except Exception as e:
                 print(f"  {label}: skipped ({type(e).__name__}: {str(e)[:90]})")
 
@@ -133,26 +133,41 @@ async def main_async(args) -> int:
         print("No voice could be measured (install piper-tts with a voice model, or edge-tts).")
         return 1
 
-    header = ("engine", "voice", "rtf", "ms/char", "wpm", "LUFS", "peak dBFS",
-              "clip %", "F0 med", "register", "F0 range", "expressive", "length spread")
+    header = (
+        "engine",
+        "voice",
+        "rtf",
+        "ms/char",
+        "wpm",
+        "LUFS",
+        "peak dBFS",
+        "clip %",
+        "F0 med",
+        "register",
+        "F0 range",
+        "expressive",
+        "length spread",
+    )
     print(f"\nNatural-rate measurements of one {WORDS}-word paragraph:\n")
     print("{:9s} {:27s} {:>6s} {:>7s} {:>6s} {:>7s} {:>6s} {:>6s} {:>8s} {:>10s} {:>9s} {:>11s} {:>7s}".format(*header))
     for row in rows:
-        print("{:9s} {:27s} {:>6s} {:>7s} {:>6s} {:>7s} {:>6s} {:>6s} {:>8s} {:>10s} {:>9s} {:>11s} {:>7s}".format(
-            row["engine"],
-            row["voice"][:27],
-            f"{row.get('realtime_factor', 0):.1f}x",
-            f"{row.get('ms_per_char', 0):.1f}",
-            f"{row.get('words_per_minute') or 0:.0f}",
-            f"{row.get('lufs', float('nan')):.1f}" if row.get("lufs") is not None else "-",
-            f"{row.get('true_peak_db', float('nan')):.1f}" if row.get("true_peak_db") is not None else "-",
-            f"{row.get('clipped_pct', 0):.2f}",
-            f"{row.get('median_f0_hz') or 0:.0f} Hz",
-            row.get("register", ""),
-            f"{row.get('semitones') or 0:.1f} st",
-            row.get("expressiveness", ""),
-            f"{row.get('repeat_spread_pct', 0):.2f}%",
-        ))
+        print(
+            "{:9s} {:27s} {:>6s} {:>7s} {:>6s} {:>7s} {:>6s} {:>6s} {:>8s} {:>10s} {:>9s} {:>11s} {:>7s}".format(
+                row["engine"],
+                row["voice"][:27],
+                f"{row.get('realtime_factor', 0):.1f}x",
+                f"{row.get('ms_per_char', 0):.1f}",
+                f"{row.get('words_per_minute') or 0:.0f}",
+                f"{row.get('lufs', float('nan')):.1f}" if row.get("lufs") is not None else "-",
+                f"{row.get('true_peak_db', float('nan')):.1f}" if row.get("true_peak_db") is not None else "-",
+                f"{row.get('clipped_pct', 0):.2f}",
+                f"{row.get('median_f0_hz') or 0:.0f} Hz",
+                row.get("register", ""),
+                f"{row.get('semitones') or 0:.1f} st",
+                row.get("expressiveness", ""),
+                f"{row.get('repeat_spread_pct', 0):.2f}%",
+            )
+        )
 
     print("\nRead it as: 150-255 Hz reads female-ish, 80-155 Hz male-ish; under ~2 st of")
     print("pitch range is monotone, 4+ st is normal conversational reading; clip % should")
@@ -167,19 +182,22 @@ async def main_async(args) -> int:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engines", nargs="*",
-                        help="only these engines (edge_tts, piper, pyttsx3)")
-    parser.add_argument("--gender", default="female", choices=["male", "female"],
-                        help="voice hint for engines that pick their own (default: female)")
-    parser.add_argument("--repeat", type=int, default=3,
-                        help="renders per voice, to measure how repeatable it is (default: 3)")
+    parser.add_argument("--engines", nargs="*", help="only these engines (edge_tts, piper, pyttsx3)")
+    parser.add_argument(
+        "--gender",
+        default="female",
+        choices=["male", "female"],
+        help="voice hint for engines that pick their own (default: female)",
+    )
+    parser.add_argument(
+        "--repeat", type=int, default=3, help="renders per voice, to measure how repeatable it is (default: 3)"
+    )
     parser.add_argument("--json", help="also write the measurements here")
     args = parser.parse_args(argv)
     if args.engines:
         unknown = sorted(set(args.engines) - set(ENGINE_CLASSES))
         if unknown:
-            print(f"Unknown engine(s): {', '.join(unknown)}; choose from "
-                  f"{', '.join(sorted(ENGINE_CLASSES))}")
+            print(f"Unknown engine(s): {', '.join(unknown)}; choose from {', '.join(sorted(ENGINE_CLASSES))}")
             return 1
     return asyncio.run(main_async(args))
 

@@ -37,11 +37,11 @@ __all__ = [
 
 # ------------------------------------------------------------------ constants
 
-TARGET_SEGMENT_DBFS = -20.0      # every line is matched to this RMS
-MAX_LEVEL_GAIN_DB = 12.0         # never lift a near-silent artifact into noise
-PEAK_CEILING_DBFS = -1.0         # levelling must leave this much peak headroom
-ATEMPO_MAX_RATIO = 8.0           # bound for --overflow compress
-SILENCE_FLOOR_DBFS = -60.0       # below this there is no speech worth placing
+TARGET_SEGMENT_DBFS = -20.0  # every line is matched to this RMS
+MAX_LEVEL_GAIN_DB = 12.0  # never lift a near-silent artifact into noise
+PEAK_CEILING_DBFS = -1.0  # levelling must leave this much peak headroom
+ATEMPO_MAX_RATIO = 8.0  # bound for --overflow compress
+SILENCE_FLOOR_DBFS = -60.0  # below this there is no speech worth placing
 
 # EBU R128 target for the final mix. Two-pass is used so the result actually
 # lands on the target instead of "close enough" (single-pass loudnorm adapts
@@ -74,6 +74,7 @@ def _ffmpeg_error(exc) -> str:
 
 
 # ------------------------------------------------------------ time compression
+
 
 def trim_trailing_silence(segment: AudioSegment) -> AudioSegment:
     """Drop leading/trailing silence. TTS clips tail off with a long pause;
@@ -160,6 +161,7 @@ def compress_to_fit(audio_segment: AudioSegment, target_duration_ms, max_ratio: 
 
 # ------------------------------------------------------------------- levelling
 
+
 def is_silent(segment: AudioSegment) -> bool:
     """True when a render carries no speech at all.
 
@@ -212,10 +214,15 @@ _LOUDNORM_RE = re.compile(r"\{[^{}]*\"input_i\"[^{}]*\}", re.S)
 def measure_loudness(path: str) -> dict | None:
     """First pass of two-pass loudnorm: measure the file's loudness statistics."""
     cmd = [
-        "ffmpeg", "-hide_banner", "-i", path,
-        "-af", f"loudnorm=I={LOUDNESS_TARGET['I']}:TP={LOUDNESS_TARGET['TP']}:"
-               f"LRA={LOUDNESS_TARGET['LRA']}:print_format=json",
-        "-f", "null", "-",
+        "ffmpeg",
+        "-hide_banner",
+        "-i",
+        path,
+        "-af",
+        f"loudnorm=I={LOUDNESS_TARGET['I']}:TP={LOUDNESS_TARGET['TP']}:LRA={LOUDNESS_TARGET['LRA']}:print_format=json",
+        "-f",
+        "null",
+        "-",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
@@ -244,8 +251,7 @@ def measure_loudness(path: str) -> dict | None:
 
 def loudnorm_filter(measured: dict | None) -> str:
     """Build the loudnorm filter, two-pass when measurements are available."""
-    base = (f"loudnorm=I={LOUDNESS_TARGET['I']}:TP={LOUDNESS_TARGET['TP']}:"
-            f"LRA={LOUDNESS_TARGET['LRA']}")
+    base = f"loudnorm=I={LOUDNESS_TARGET['I']}:TP={LOUDNESS_TARGET['TP']}:LRA={LOUDNESS_TARGET['LRA']}"
     if not measured or not all(math.isfinite(value) for value in measured.values()):
         return base
     return (
@@ -257,8 +263,8 @@ def loudnorm_filter(measured: dict | None) -> str:
 
 # ------------------------------------------------------------------ music bed
 
-def mix_music(speech_wav: str, music_path: str, out_wav: str, volume: float = 0.25,
-              fade_ms: int = 500) -> bool:
+
+def mix_music(speech_wav: str, music_path: str, out_wav: str, volume: float = 0.25, fade_ms: int = 500) -> bool:
     """Lay a music bed under the speech, ducking it whenever the voice speaks.
 
     `sidechaincompress` is triggered by the speech, so the bed drops away under
@@ -273,11 +279,21 @@ def mix_music(speech_wav: str, music_path: str, out_wav: str, volume: float = 0.
         "[0:a][ducked]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[out]"
     )
     cmd = [
-        "ffmpeg", "-y",
-        "-i", speech_wav,
-        "-stream_loop", "-1", "-i", music_path,
-        "-filter_complex", graph,
-        "-map", "[out]", "-c:a", "pcm_s16le", out_wav,
+        "ffmpeg",
+        "-y",
+        "-i",
+        speech_wav,
+        "-stream_loop",
+        "-1",
+        "-i",
+        music_path,
+        "-filter_complex",
+        graph,
+        "-map",
+        "[out]",
+        "-c:a",
+        "pcm_s16le",
+        out_wav,
     ]
     try:
         subprocess.run(cmd, capture_output=True, check=True, timeout=900)
@@ -288,6 +304,7 @@ def mix_music(speech_wav: str, music_path: str, out_wav: str, volume: float = 0.
 
 
 # ----------------------------------------------------------------------- export
+
 
 def _staging_path(output_path: str, output_format: str) -> str:
     """A sibling temp path that still ends in the real extension, so ffmpeg can infer
@@ -300,8 +317,7 @@ def _staging_path(output_path: str, output_format: str) -> str:
     return f"{output_path}.{os.getpid()}.part{FORMATS[output_format]['ext']}"
 
 
-def encode_with_ffmpeg(source_wav: str, output_path: str, output_format: str,
-                       loudnorm_filter_str: str = None) -> bool:
+def encode_with_ffmpeg(source_wav: str, output_path: str, output_format: str, loudnorm_filter_str: str = None) -> bool:
     staging = _staging_path(output_path, output_format)
     cmd = ["ffmpeg", "-y", "-i", source_wav]
     if loudnorm_filter_str:
@@ -337,9 +353,24 @@ def _export_with_pydub(output: AudioSegment, output_path: str, output_format: st
                 tmp_path = tmp.name
             output.export(tmp_path, format="wav")
             subprocess.run(
-                ["ffmpeg", "-y", "-i", tmp_path, "-c:a", "aac", "-b:a", "192k",
-                 "-ar", OUTPUT_SAMPLE_RATE, "-movflags", "+faststart", staging],
-                capture_output=True, check=True, timeout=300,
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    tmp_path,
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-ar",
+                    OUTPUT_SAMPLE_RATE,
+                    "-movflags",
+                    "+faststart",
+                    staging,
+                ],
+                capture_output=True,
+                check=True,
+                timeout=300,
             )
         elif output_format == "mp3":
             output.export(staging, format="mp3", bitrate="192k")
@@ -375,8 +406,7 @@ def export_audio(
     target loudness. Returns a small dict describing what happened; if any ffmpeg
     step fails the plain pydub export is used so a run never dies at the last step.
     """
-    info = {"ok": False, "loudnorm": False, "two_pass": False, "music": False,
-            "measured": None}
+    info = {"ok": False, "loudnorm": False, "two_pass": False, "music": False, "measured": None}
     if not (loudnorm or music):
         info["ok"] = _export_with_pydub(output, output_path, output_format)
         return info

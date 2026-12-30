@@ -46,6 +46,7 @@ def offline_engine_ready() -> bool:
     if importlib_available("pyttsx3"):
         try:
             import pyttsx3
+
             pyttsx3.init()
             return True
         except Exception:
@@ -55,6 +56,7 @@ def offline_engine_ready() -> bool:
 
 def importlib_available(name: str) -> bool:
     import importlib.util
+
     return importlib.util.find_spec(name) is not None
 
 
@@ -67,8 +69,12 @@ def run_cli(args, cwd=None, timeout=1800):
     """
     return subprocess.run(
         [sys.executable, os.path.join(ROOT, "subtitle_to_audio.py"), *args],
-        cwd=cwd or ROOT, capture_output=True, text=True, timeout=timeout,
-        encoding="utf-8", errors="replace",
+        cwd=cwd or ROOT,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        encoding="utf-8",
+        errors="replace",
     )
 
 
@@ -82,16 +88,20 @@ needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg
 @pytest.fixture
 def srt(tmp_path):
     """Factory: srt(cues, name='x.srt') -> path."""
+
     def _write(cues, name="x.srt"):
         return write_srt(str(tmp_path / name), cues)
+
     return _write
 
 
 @pytest.fixture
 def cli(tmp_path):
     """Factory: cli(args) -> CompletedProcess, run from the project root."""
+
     def _run(args, timeout=1800):
         return run_cli(args, timeout=timeout)
+
     return _run
 
 

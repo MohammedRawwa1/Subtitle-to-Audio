@@ -54,6 +54,7 @@ def format_timestamp(ms: float) -> str:
 
 # ---------------------------------------------------------------- rate fitting
 
+
 def curve_k(rate_lo: float, dur_lo: float, rate_hi: float, dur_hi: float, default: float = 2.0) -> float:
     """Fit duration ~ speed^-k from two measured points.
 
@@ -114,6 +115,7 @@ def solve_rate(points, window_ms: float, tolerance: float, max_speed: float, def
 
 # ---------------------------------------------------------------- cue stitching
 
+
 def _ends_sentence(text: str) -> bool:
     return bool(_SENTENCE_END.search(text.strip()))
 
@@ -151,7 +153,7 @@ def strip_speaker_label(text: str, label: str) -> str:
     match = _SPEAKER_LABEL.match(text or "")
     if not match or match.group(1).strip().upper() != label.upper():
         return text
-    return text[match.end():].strip()
+    return text[match.end() :].strip()
 
 
 class RenderUnit:
@@ -165,9 +167,9 @@ class RenderUnit:
         self.end_ms = end_ms
         self.text = text
         self.speaker = speaker
-        self.speak = text          # what actually gets spoken (may drop a "NAME:" tag)
+        self.speak = text  # what actually gets spoken (may drop a "NAME:" tag)
         self.place_ms = start_ms
-        self.limit_ms = None       # max audio length once the overlap policy is known
+        self.limit_ms = None  # max audio length once the overlap policy is known
 
     @property
     def window_ms(self) -> int:
@@ -191,7 +193,7 @@ def _can_stitch(unit: RenderUnit, cue) -> bool:
     if _ends_sentence(last.text) or unit.speaker != speaker_of(cue.text):
         return False
     if _SPEAKER_LABEL.match(cue.text):
-        return False   # a name tag here means a new speaker starts, never merge
+        return False  # a name tag here means a new speaker starts, never merge
     # A lowercase continuation is always a stitch; capitalised text only chains when
     # the cues are truly back-to-back (rapid-fire bursts).
     return cue.text[:1].islower() or gap <= RAPID_CHAIN_GAP_MS
@@ -208,8 +210,7 @@ def build_units(cues, stitch: bool = True, known_speakers: set | None = None, au
             unit.end_ms = max(unit.end_ms, cue.end_ms)
             unit.cues.append(cue)
             continue
-        units.append(RenderUnit(cues=[cue], start_ms=cue.start_ms, end_ms=cue.end_ms,
-                                text=cue.text, speaker=speaker))
+        units.append(RenderUnit(cues=[cue], start_ms=cue.start_ms, end_ms=cue.end_ms, text=cue.text, speaker=speaker))
     for unit in units:
         unit.speak = strip_speaker_label(unit.text, unit.speaker)
     return units
@@ -223,7 +224,7 @@ def apply_overlap_policy(units, policy: str, total_duration_ms: int = 0):
         for i, unit in enumerate(units):
             if unit.start_ms < cursor:
                 shift = cursor - unit.start_ms
-                window_ms = unit.end_ms - unit.start_ms   # read before moving the start
+                window_ms = unit.end_ms - unit.start_ms  # read before moving the start
                 unit.start_ms = cursor
                 unit.end_ms = unit.start_ms + window_ms
                 tags[i] = f"SHIFT(+{shift}ms)"

@@ -68,8 +68,9 @@ AUTO_SPEAKER_POOL = {
 POSITION_TOLERANCE_MS = 150
 
 
-def measure_alignment(output: AudioSegment, records, search_ms: int = 250,
-                      tolerance_ms: int = POSITION_TOLERANCE_MS) -> dict:
+def measure_alignment(
+    output: AudioSegment, records, search_ms: int = 250, tolerance_ms: int = POSITION_TOLERANCE_MS
+) -> dict:
     """Measure how well speech lands on the cue starts, honestly.
 
     Each unit looks for a speech onset within +/- `search_ms` of its start. Units
@@ -100,18 +101,22 @@ def measure_alignment(output: AudioSegment, records, search_ms: int = 250,
     }
     if offsets:
         abs_offsets = sorted(abs(o) for o in offsets)
-        result.update({
-            "within_150ms_pct": round(
-                100.0 * sum(1 for o in abs_offsets if o <= tolerance_ms) / len(abs_offsets), 1),
-            "median_abs_offset_ms": abs_offsets[len(abs_offsets) // 2],
-            "mean_abs_offset_ms": round(sum(abs_offsets) / len(abs_offsets), 1),
-            "max_abs_offset_ms": max(abs_offsets),
-        })
+        result.update(
+            {
+                "within_150ms_pct": round(
+                    100.0 * sum(1 for o in abs_offsets if o <= tolerance_ms) / len(abs_offsets), 1
+                ),
+                "median_abs_offset_ms": abs_offsets[len(abs_offsets) // 2],
+                "mean_abs_offset_ms": round(sum(abs_offsets) / len(abs_offsets), 1),
+                "max_abs_offset_ms": max(abs_offsets),
+            }
+        )
     return result
 
 
-def _speaker_voice_map(units, engine_name: str, default_voice: str, speaker_voices: dict,
-                       auto_speakers: bool, piper_models=()) -> dict:
+def _speaker_voice_map(
+    units, engine_name: str, default_voice: str, speaker_voices: dict, auto_speakers: bool, piper_models=()
+) -> dict:
     """Assign a voice to every speaker label, in order of first appearance."""
     order = []
     for unit in units:
@@ -125,7 +130,7 @@ def _speaker_voice_map(units, engine_name: str, default_voice: str, speaker_voic
         # Every installed voice model is a distinct offline voice.
         pool = list(piper_models)
     elif engine_name == "pyttsx3":
-        pool = ["__gender__"]        # pyttsx3 picks its voice from the gender hint
+        pool = ["__gender__"]  # pyttsx3 picks its voice from the gender hint
     pool = pool or [default_voice or None]
 
     mapping = {}
@@ -137,14 +142,17 @@ def _speaker_voice_map(units, engine_name: str, default_voice: str, speaker_voic
         else:
             mapping[name] = default_voice or None
     if auto_speakers and engine_name == "piper" and len(piper_models) < 2 and not speaker_voices:
-        print("  note: only one piper voice model is installed, so every speaker shares it; "
-              "add more models (scripts/download_voice.py en_US-ryan-medium) or pass "
-              "--speaker-voices NAME=model.onnx")
+        print(
+            "  note: only one piper voice model is installed, so every speaker shares it; "
+            "add more models (scripts/download_voice.py en_US-ryan-medium) or pass "
+            "--speaker-voices NAME=model.onnx"
+        )
     return mapping
 
 
-async def _fit_with_engine(engine, unit, voice: str, *, tolerance: float, fit_attempts: int,
-                           cache: RenderCache, tmpdir: str, index: int):
+async def _fit_with_engine(
+    engine, unit, voice: str, *, tolerance: float, fit_attempts: int, cache: RenderCache, tmpdir: str, index: int
+):
     """Render one unit with one engine, fitting the speaking rate to its window.
 
     Returns a dict with the chosen audio, or None if every attempt failed. Cache
@@ -282,10 +290,16 @@ async def generate_audio(
     if deterministic and piper_noise_w is None:
         piper_noise_w = PIPER_DETERMINISTIC_NOISE_W
     byte_identical = piper_noise_w == PIPER_DETERMINISTIC_NOISE_W and piper_noise == 0.0
-    print("Reproducibility: " + (
-        "byte-identical (piper noise_w 0, noise 0)" if byte_identical
-        else "repeatable timing (piper noise_w 0)" if piper_noise_w == PIPER_DETERMINISTIC_NOISE_W
-        else "off (piper's rhythm noise is on, so line lengths vary by a few percent)"))
+    print(
+        "Reproducibility: "
+        + (
+            "byte-identical (piper noise_w 0, noise 0)"
+            if byte_identical
+            else "repeatable timing (piper noise_w 0)"
+            if piper_noise_w == PIPER_DETERMINISTIC_NOISE_W
+            else "off (piper's rhythm noise is on, so line lengths vary by a few percent)"
+        )
+    )
 
     try:
         loaded = load_subtitles(path, normalize=normalize)
@@ -311,8 +325,7 @@ async def generate_audio(
     if preview:
         preview_cues = max(1, int(preview))
         loaded.cues = loaded.cues[:preview_cues]
-        print(f"Preview: speaking the first {len(loaded.cues)} cue(s) so this can be checked "
-              f"in seconds")
+        print(f"Preview: speaking the first {len(loaded.cues)} cue(s) so this can be checked in seconds")
 
     if lexicon:
         for cue in loaded.cues:
@@ -331,8 +344,7 @@ async def generate_audio(
     default_piper = piper_models[0] if piper_models else piper_model
     if default_piper and len(piper_models) > 1:
         why = f"matches the {lang_hint} text" if lang_hint else "Latin text prefers English"
-        print(f"Piper voice: {os.path.basename(default_piper)} ({why}; "
-              f"{len(piper_models)} installed)")
+        print(f"Piper voice: {os.path.basename(default_piper)} ({why}; {len(piper_models)} installed)")
     try:
         chain = build_chain(
             engine,
@@ -360,9 +372,11 @@ async def generate_audio(
     finally:
         shutil.rmtree(probe_dir, ignore_errors=True)
     print(f"Engines in use: {describe_engines(chain)}")
-    print("Rate ceilings: " + ", ".join(
-        f"{engine.name} {engine.max_speed:.2f}x" for engine in chain)
-        + f"  (--max-rate {max_rate_percent:+d}% applies to edge_tts)")
+    print(
+        "Rate ceilings: "
+        + ", ".join(f"{engine.name} {engine.max_speed:.2f}x" for engine in chain)
+        + f"  (--max-rate {max_rate_percent:+d}% applies to edge_tts)"
+    )
 
     # Parallelism only pays off for engines that wait on the network. piper is CPU
     # bound and onnxruntime already uses every core (measured: 4 and 8 concurrent
@@ -382,8 +396,7 @@ async def generate_audio(
             voice = EDGE_VOICE_DEFAULT
 
     known_speakers = {name.upper() for name in speaker_voices} if speaker_voices else None
-    units = build_units(loaded.cues, stitch=stitch, known_speakers=known_speakers,
-                        auto_speakers=auto_speakers)
+    units = build_units(loaded.cues, stitch=stitch, known_speakers=known_speakers, auto_speakers=auto_speakers)
     units, overlap_tags = apply_overlap_policy(units, overlap, total_duration_ms)
     if not units:
         print("Nothing to speak: these subtitles produced no render units")
@@ -393,8 +406,9 @@ async def generate_audio(
         print(f"Stitched {stitched_groups} multi-cue sentence(s) into a single phrase")
     print(f"Render units: {len(units)}")
 
-    voices = _speaker_voice_map(units, chain[0].name, voice, speaker_voices or {},
-                                auto_speakers, piper_models=piper_models or ())
+    voices = _speaker_voice_map(
+        units, chain[0].name, voice, speaker_voices or {}, auto_speakers, piper_models=piper_models or ()
+    )
     piper_model = default_piper or piper_model
     for name, hint in voices.items():
         print(f"  speaker {name} -> {hint or chain[0].name + ' default'}")
@@ -403,8 +417,10 @@ async def generate_audio(
         if unknown:
             print(f"  note: --speaker-voices names never seen in the subtitles: {', '.join(unknown)}")
 
-    print(f"Target total duration: {total_duration_ms / 1000:.1f}s "
-          f"({total_duration_ms // 60000}m {(total_duration_ms % 60000) // 1000}s)")
+    print(
+        f"Target total duration: {total_duration_ms / 1000:.1f}s "
+        f"({total_duration_ms // 60000}m {(total_duration_ms % 60000) // 1000}s)"
+    )
 
     cache_store = RenderCache(cache_dir, enabled=cache)
     if cache_store.enabled:
@@ -419,7 +435,7 @@ async def generate_audio(
     async def render_unit(index: int, unit):
         hint = voices.get(unit.speaker) if unit.speaker else voice
         if hint == "__gender__":
-            hint = None          # pyttsx3 picks its voice from the gender hint alone
+            hint = None  # pyttsx3 picks its voice from the gender hint alone
         async with semaphore:
             try:
                 for engine_obj in chain:
@@ -427,8 +443,7 @@ async def generate_audio(
                     async with engine_condition:
                         if engine_name in disabled:
                             if engine_obj.needs_network:
-                                await engine_condition.wait_for(
-                                    lambda name=engine_name: active_renders[name] == 0)
+                                await engine_condition.wait_for(lambda name=engine_name: active_renders[name] == 0)
                             continue
                         active_renders[engine_name] += 1
 
@@ -438,9 +453,14 @@ async def generate_audio(
                     tripped = False
                     try:
                         result = await _fit_with_engine(
-                            engine_obj, unit, voice_id,
-                            tolerance=tolerance, fit_attempts=fit_attempts,
-                            cache=cache_store, tmpdir=tmpdir, index=index,
+                            engine_obj,
+                            unit,
+                            voice_id,
+                            tolerance=tolerance,
+                            fit_attempts=fit_attempts,
+                            cache=cache_store,
+                            tmpdir=tmpdir,
+                            index=index,
                         )
                         completed = True
                     finally:
@@ -451,9 +471,11 @@ async def generate_audio(
                                     failures[engine_name] = 0
                                 else:
                                     failures[engine_name] += 1
-                                    if (failures[engine_name] >= max(1, fallback_after)
-                                            and len(chain) > 1
-                                            and engine_name not in disabled):
+                                    if (
+                                        failures[engine_name] >= max(1, fallback_after)
+                                        and len(chain) > 1
+                                        and engine_name not in disabled
+                                    ):
                                         disabled.add(engine_name)
                                         tripped = True
                             engine_condition.notify_all()
@@ -465,12 +487,13 @@ async def generate_audio(
                         return result
                     if tripped:
                         remaining = [e.name for e in chain if e.name not in disabled]
-                        print(f"  {engine_name} failed {failures[engine_name]}x; "
-                              f"falling back to {remaining[0] if remaining else 'nothing'}")
+                        print(
+                            f"  {engine_name} failed {failures[engine_name]}x; "
+                            f"falling back to {remaining[0] if remaining else 'nothing'}"
+                        )
                     if engine_name in disabled and engine_obj.needs_network:
                         async with engine_condition:
-                            await engine_condition.wait_for(
-                                lambda name=engine_name: active_renders[name] == 0)
+                            await engine_condition.wait_for(lambda name=engine_name: active_renders[name] == 0)
                 return None
             except Exception as e:
                 # One bad line must never take the run down with it.
@@ -478,13 +501,11 @@ async def generate_audio(
                 return None
 
     with tempfile.TemporaryDirectory() as tmpdir:
-        gathered = await asyncio.gather(
-            *(render_unit(i, u) for i, u in enumerate(units)), return_exceptions=True)
+        gathered = await asyncio.gather(*(render_unit(i, u) for i, u in enumerate(units)), return_exceptions=True)
         results = []
         for index, outcome in enumerate(gathered):
             if isinstance(outcome, BaseException):
-                print(f"  unit {index + 1} failed unexpectedly: "
-                      f"{type(outcome).__name__}: {str(outcome)[:160]}")
+                print(f"  unit {index + 1} failed unexpectedly: {type(outcome).__name__}: {str(outcome)[:160]}")
                 results.append(None)
             else:
                 results.append(outcome)
@@ -511,8 +532,10 @@ async def generate_audio(
             # silently placing nothing on the timeline.
             silent = is_silent(audio)
             if silent:
-                print(f"  [{i + 1}/{len(units)}] the engine returned silence for this line "
-                      f"(voice cannot speak this text?)")
+                print(
+                    f"  [{i + 1}/{len(units)}] the engine returned silence for this line "
+                    f"(voice cannot speak this text?)"
+                )
 
             speech_ms = len(audio)
             safety_applied = False
@@ -545,7 +568,7 @@ async def generate_audio(
 
             if unit.limit_ms is not None and speech_ms > unit.limit_ms + CUT_EPSILON_MS:
                 overlap_trimmed = int(round(speech_ms - unit.limit_ms))
-                audio, speech_ms = audio[:unit.limit_ms], unit.limit_ms
+                audio, speech_ms = audio[: unit.limit_ms], unit.limit_ms
 
             output = output.overlay(audio, position=int(start_ms))
 
@@ -579,42 +602,50 @@ async def generate_audio(
             print(
                 f"  [{i + 1}/{len(units)}] {format_timestamp(start_ms)} -> "
                 f"{format_timestamp(unit.end_ms)} | {engine_name:9s} {rate_label:>7s} | "
-                f"fit {fit_ratio:.2f}x{tag:18s} | \"{(unit.speak or unit.text)[:55]}\""
+                f'fit {fit_ratio:.2f}x{tag:18s} | "{(unit.speak or unit.text)[:55]}"'
             )
 
-            records.append({
-                "unit": i + 1,
-                "cues": [c.index for c in unit.cues],
-                "speaker": unit.speaker,
-                "start_ms": int(start_ms),
-                "end_ms": int(unit.end_ms),
-                "window_ms": int(window_ms),
-                "engine": engine_name,
-                "voice": voice_id,
-                "speed": round(result["speed"], 4),
-                "renders": result["renders"],
-                "cached": result["cached"],
-                "fit": round(fit_ratio, 4),
-                "tags": tags,
-                "silent": silent,
-                "cut_ms": clipped,
-                "bleed_ms": bled,
-                "overlap_trim_ms": overlap_trimmed,
-                "stitched": unit.stitched,
-            })
+            records.append(
+                {
+                    "unit": i + 1,
+                    "cues": [c.index for c in unit.cues],
+                    "speaker": unit.speaker,
+                    "start_ms": int(start_ms),
+                    "end_ms": int(unit.end_ms),
+                    "window_ms": int(window_ms),
+                    "engine": engine_name,
+                    "voice": voice_id,
+                    "speed": round(result["speed"], 4),
+                    "renders": result["renders"],
+                    "cached": result["cached"],
+                    "fit": round(fit_ratio, 4),
+                    "tags": tags,
+                    "silent": silent,
+                    "cut_ms": clipped,
+                    "bleed_ms": bled,
+                    "overlap_trim_ms": overlap_trimmed,
+                    "stitched": unit.stitched,
+                }
+            )
 
     if len(output) < total_duration_ms:
         output = output + AudioSegment.silent(duration=total_duration_ms - len(output))
 
     stem = os.path.splitext(path)[0]
     output_stem = os.path.splitext(os.path.basename(path))[0] if output_dir is not None else stem
-    output_name = (f"{output_stem}.preview{FORMATS[output_format]['ext']}" if preview_cues
-                   else f"{output_stem}{FORMATS[output_format]['ext']}")
-    output_path = (os.path.join(output_dir, output_name) if output_dir is not None
-                   else output_name)
+    output_name = (
+        f"{output_stem}.preview{FORMATS[output_format]['ext']}"
+        if preview_cues
+        else f"{output_stem}{FORMATS[output_format]['ext']}"
+    )
+    output_path = os.path.join(output_dir, output_name) if output_dir is not None else output_name
     export_info = export_audio(
-        output, output_path, output_format,
-        loudnorm=loudnorm, music=music, music_volume=music_volume,
+        output,
+        output_path,
+        output_format,
+        loudnorm=loudnorm,
+        music=music,
+        music_volume=music_volume,
     )
 
     if export_info.get("ok") and os.path.exists(output_path):
@@ -625,23 +656,43 @@ async def generate_audio(
         # The report still matters here: it says what the run produced and why the
         # file is missing, instead of dying on a stat() of a file that is not there.
         print(f"\nError: the mix could not be written to {output_path}")
-    print(f"Final duration: {len(output) / 1000:.1f}s "
-          f"({len(output) // 60000}m {(len(output) % 60000) // 1000}s)")
-    print(f"Target duration: {total_duration_ms / 1000:.1f}s "
-          f"({total_duration_ms // 60000}m {(total_duration_ms % 60000) // 1000}s)")
+    print(f"Final duration: {len(output) / 1000:.1f}s ({len(output) // 60000}m {(len(output) % 60000) // 1000}s)")
+    print(
+        f"Target duration: {total_duration_ms / 1000:.1f}s "
+        f"({total_duration_ms // 60000}m {(total_duration_ms % 60000) // 1000}s)"
+    )
     if export_info.get("loudnorm"):
         measured = export_info.get("measured") or {}
-        detail = (f"measured {measured['input_i']:.1f} LUFS -> target {LOUDNESS_TARGET['I']:.0f} LUFS"
-                  if measured else "single pass")
+        detail = (
+            f"measured {measured['input_i']:.1f} LUFS -> target {LOUDNESS_TARGET['I']:.0f} LUFS"
+            if measured
+            else "single pass"
+        )
         print(f"Loudness: EBU R128 {'two-pass' if export_info.get('two_pass') else 'one-pass'} ({detail})")
 
     report = _build_report(
-        loaded, units, records, output, total_duration_ms, output_path, output_format,
-        chain=chain, cache_store=cache_store, export_info=export_info,
-        voices=voices, lexicon=lexicon, fallback_used=fallback_used,
-        overlap=overlap, overflow=overflow, stitch=stitch, metrics=metrics,
-        strict=strict, music=music, preview_cues=preview_cues,
-        piper_noise=piper_noise, piper_noise_w=piper_noise_w,
+        loaded,
+        units,
+        records,
+        output,
+        total_duration_ms,
+        output_path,
+        output_format,
+        chain=chain,
+        cache_store=cache_store,
+        export_info=export_info,
+        voices=voices,
+        lexicon=lexicon,
+        fallback_used=fallback_used,
+        overlap=overlap,
+        overflow=overflow,
+        stitch=stitch,
+        metrics=metrics,
+        strict=strict,
+        music=music,
+        preview_cues=preview_cues,
+        piper_noise=piper_noise,
+        piper_noise_w=piper_noise_w,
         byte_identical=byte_identical,
     )
     _print_report(report)
@@ -658,8 +709,7 @@ async def generate_audio(
             if cache_store.remove_directory():
                 print(f"Render cache removed: {cache_store.directory}")
         except OSError as e:
-            print(f"Warning: delivered audio, but could not remove render cache "
-                  f"{cache_store.directory}: {e}")
+            print(f"Warning: delivered audio, but could not remove render cache {cache_store.directory}: {e}")
     print("=" * 64)
     return report
 
@@ -683,10 +733,32 @@ def _write_report(path: str, report: dict) -> None:
                 os.remove(staging)
 
 
-def _build_report(loaded, units, records, output, total_duration_ms, output_path, output_format,
-                  *, chain, cache_store, export_info, voices, lexicon, fallback_used,
-                  overlap, overflow, stitch, metrics, strict, music, preview_cues=None,
-                  piper_noise=None, piper_noise_w=None, byte_identical=False) -> dict:
+def _build_report(
+    loaded,
+    units,
+    records,
+    output,
+    total_duration_ms,
+    output_path,
+    output_format,
+    *,
+    chain,
+    cache_store,
+    export_info,
+    voices,
+    lexicon,
+    fallback_used,
+    overlap,
+    overflow,
+    stitch,
+    metrics,
+    strict,
+    music,
+    preview_cues=None,
+    piper_noise=None,
+    piper_noise_w=None,
+    byte_identical=False,
+) -> dict:
     fits = [r["fit"] for r in records] or [0.0]
     cuts = [(r["unit"], r["cut_ms"]) for r in records if r["cut_ms"]]
     bleeds = [(r["unit"], r["bleed_ms"]) for r in records if r["bleed_ms"]]
@@ -730,14 +802,14 @@ def _build_report(loaded, units, records, output, total_duration_ms, output_path
         "music": music,
         "policies": {"overflow": overflow, "overlap": overlap, "stitch": stitch},
         "preview_cues": preview_cues,
-        "piper": {"noise": piper_noise, "noise_w": piper_noise_w,
-                  "deterministic": piper_noise_w == PIPER_DETERMINISTIC_NOISE_W,
-                  "byte_identical": byte_identical},
-        "alignment": None,
-        "sources": {
-            name: sum(1 for r in records if r["engine"] == name)
-            for name in ("edge_tts", "piper", "pyttsx3")
+        "piper": {
+            "noise": piper_noise,
+            "noise_w": piper_noise_w,
+            "deterministic": piper_noise_w == PIPER_DETERMINISTIC_NOISE_W,
+            "byte_identical": byte_identical,
         },
+        "alignment": None,
+        "sources": {name: sum(1 for r in records if r["engine"] == name) for name in ("edge_tts", "piper", "pyttsx3")},
         "units_detail": records,
     }
 
@@ -756,8 +828,7 @@ def _build_report(loaded, units, records, output, total_duration_ms, output_path
     if len(records) != len(units):
         reasons.append(f"{len(units) - len(records)} unit(s) produced no audio")
     if silent_units:
-        reasons.append(f"{len(silent_units)} unit(s) came back silent "
-                       f"(the voice cannot speak that text?)")
+        reasons.append(f"{len(silent_units)} unit(s) came back silent (the voice cannot speak that text?)")
     if not report["export_ok"]:
         reasons.append(f"the mix could not be written to {output_path}")
     alignment = report.get("alignment")
@@ -785,15 +856,16 @@ def _print_report(report: dict) -> None:
     if cache.get("enabled"):
         print(f"  cache               : {cache['hits']} hit / {cache['misses']} miss")
     print(f"  fit ratio           : min {fits['min']:.2f}x  mean {fits['mean']:.2f}x  max {fits['max']:.2f}x")
-    print(f"  material cuts       : {report['cuts']['count']}"
-          + (f" ({report['cuts']['total_ms']} ms total)" if report["cuts"]["count"] else ""))
+    print(
+        f"  material cuts       : {report['cuts']['count']}"
+        + (f" ({report['cuts']['total_ms']} ms total)" if report["cuts"]["count"] else "")
+    )
     if report["bleeds"]["count"]:
         print(f"  bleeding into next  : {report['bleeds']['count']} ({report['bleeds']['total_ms']} ms total)")
     if report["overlap_trims"]["count"]:
         print(f"  overlap trims       : {report['overlap_trims']['count']}")
     if report["silent_units"]["count"]:
-        print(f"  silent renders      : {report['silent_units']['count']} "
-              f"(check the voice can speak this language)")
+        print(f"  silent renders      : {report['silent_units']['count']} (check the voice can speak this language)")
     if report["speaker_voices"]:
         print(f"  speaker voices      : {len(report['speaker_voices'])}")
     if report["lexicon_entries"]:
@@ -814,12 +886,16 @@ def _print_report(report: dict) -> None:
                 f"over {alignment['onsets_matched']} units with a detected onset)"
             )
         if alignment["onsets_missing"]:
-            print(f"  no onset detected   : {alignment['onsets_missing']} units "
-                  f"(short/quiet lines; excluded from the offsets above)")
+            print(
+                f"  no onset detected   : {alignment['onsets_missing']} units "
+                f"(short/quiet lines; excluded from the offsets above)"
+            )
     print(f"  final vs target     : {report['final_ms']} ms vs {report['target_ms']} ms")
     if report["repaired"]:
         print(f"  input repairs       : {len(report['repaired'])}")
     if report["strict"]["requested"]:
         verdict = "PASSED" if report["strict"]["passed"] else "FAILED"
-        print(f"  strict gate         : {verdict}"
-              + ("" if report["strict"]["passed"] else f" ({'; '.join(report['strict']['reasons'])})"))
+        print(
+            f"  strict gate         : {verdict}"
+            + ("" if report["strict"]["passed"] else f" ({'; '.join(report['strict']['reasons'])})")
+        )

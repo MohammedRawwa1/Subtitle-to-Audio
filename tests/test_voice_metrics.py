@@ -48,10 +48,13 @@ def test_silence_is_not_mistaken_for_speech():
 def test_unvoiced_noise_reports_no_pitch():
     """Broadband noise has no pitch; the tracker must say so rather than invent one."""
     import random
+
     random.seed(1)
     noise = AudioSegment(
         data=bytes(random.randint(0, 255) for _ in range(44_100 * 2)),
-        sample_width=2, frame_rate=44_100, channels=1,
+        sample_width=2,
+        frame_rate=44_100,
+        channels=1,
     )
     metrics = vm.frame_pitch(noise)
     assert metrics["voiced_pct"] < 20 or metrics["semitones"] is None
@@ -108,9 +111,20 @@ def test_benchmark_script_measures_every_piper_variant(tmp_path):
 
     report = tmp_path / "bench.json"
     proc = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "scripts", "benchmark_voices.py"),
-         "--engines", "piper", "--repeat", "2", "--json", str(report)],
-        capture_output=True, text=True, timeout=1800, cwd=ROOT,
+        [
+            sys.executable,
+            os.path.join(ROOT, "scripts", "benchmark_voices.py"),
+            "--engines",
+            "piper",
+            "--repeat",
+            "2",
+            "--json",
+            str(report),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=1800,
+        cwd=ROOT,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "piper" in proc.stdout
@@ -118,9 +132,9 @@ def test_benchmark_script_measures_every_piper_variant(tmp_path):
     rows = json.loads(report.read_text(encoding="utf-8"))["voices"]
     assert rows
     for row in rows:
-        assert 60 <= row["median_f0_hz"] <= 400, row      # a voice, not noise
-        assert row["semitones"] > 1.0, row                # speech moves in pitch
-        assert row["clipped_pct"] == 0.0, row             # nothing was driven into the roof
+        assert 60 <= row["median_f0_hz"] <= 400, row  # a voice, not noise
+        assert row["semitones"] > 1.0, row  # speech moves in pitch
+        assert row["clipped_pct"] == 0.0, row  # nothing was driven into the roof
         assert 60 <= row["words_per_minute"] <= 400, row
         assert row["lufs"] is not None, row
 
@@ -132,9 +146,12 @@ def test_benchmark_script_measures_every_piper_variant(tmp_path):
 def _benchmark(tmp_path, *args, cwd=None, env=None):
     report = tmp_path / "bench.json"
     proc = subprocess.run(
-        [sys.executable, os.path.join(ROOT, "scripts", "benchmark_voices.py"),
-         "--json", str(report), *args],
-        capture_output=True, text=True, timeout=900, cwd=cwd or ROOT, env=env,
+        [sys.executable, os.path.join(ROOT, "scripts", "benchmark_voices.py"), "--json", str(report), *args],
+        capture_output=True,
+        text=True,
+        timeout=900,
+        cwd=cwd or ROOT,
+        env=env,
     )
     return proc, report
 
@@ -164,9 +181,12 @@ def test_benchmark_script_refuses_to_measure_a_different_engine(tmp_path):
 @needs_ffmpeg
 def test_a_real_render_measures_like_a_voice(tmp_path):
     """End to end: the delivered audio has a plausible register, movement and no distortion."""
-    srt = write_srt(str(tmp_path / "v.srt"), [
-        (0, 4000, "Doctor Reyes spent the morning recalibrating the array."),
-    ])
+    srt = write_srt(
+        str(tmp_path / "v.srt"),
+        [
+            (0, 4000, "Doctor Reyes spent the morning recalibrating the array."),
+        ],
+    )
     out = str(tmp_path / "v.wav")
     proc = run_cli(["-p", srt, "-f", "wav", "--deterministic"])
     assert proc.returncode == 0, proc.stdout + proc.stderr
