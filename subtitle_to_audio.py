@@ -20,15 +20,17 @@ import sys
 import traceback
 
 from audio_post import FORMATS
-from pipeline import generate_audio
+from pipeline import generate_audio, generate_voice_preview
 from pipeline_core import OVERFLOWS, OVERLAPS
 from tts_engines import (
-    AUTO_VOICES,
+    EDGE_VOICE_CHOICES,
     EDGE_VOICE_DEFAULT,
     ENGINE_CLASSES,
     RenderCache,
+    detect_language,
     find_piper_model,
     find_piper_models,
+    voice_language,
 )
 
 EXIT_OK = 0
@@ -52,8 +54,9 @@ EVERY CHOICE IS A FLAG -- pick what you want, ignore the rest
   ENGINE AND VOICE
     --engine {auto,edge_tts,piper,pyttsx3}  auto = best available, then fall back
     --voice NAME                            edge_tts voice, e.g. en-US-GuyNeural
+    --voice-preview [TEXT]                  speak one short sample with the chosen voice and exit
     --piper-model PATH                      offline neural voice, e.g. models/ar_JO-kareem-medium.onnx
-    --gender {male,female}                  hint for engines that choose for you
+    --gender {male,female}                  voice gender, independent of the language
     --auto-voice                            choose a voice from the subtitle text/script
     --output-dir DIR                        save audio in DIR instead of beside the subtitles
     --speaker-voices NAME=VOICE             one voice per speaker (repeatable or comma separated)
@@ -88,7 +91,7 @@ EVERY CHOICE IS A FLAG -- pick what you want, ignore the rest
     --no-normalize                          keep the raw text (no tag stripping or expansion)
 
   SPEED, CACHE, QUALITY
-    --concurrency N                         lines rendered in parallel (default is engine-aware)
+    --concurrency N                         lines rendered in parallel (default: smart, 1 to 4)
     --cache-dir DIR --no-cache --clear-cache
     --fallback-after 1                      failures before an engine is dropped for the run
     --preview [N]                           first N cues only (default 3), writes <name>.preview.<ext>
@@ -177,6 +180,16 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "edge_tts voice ShortName; default: pick automatically from the "
             f"subtitle language and gender (English fallback: {EDGE_VOICE_DEFAULT})"
+        ),
+    )
+    voices.add_argument(
+        "--voice-preview",
+        nargs="?",
+        const="",
+        metavar="TEXT",
+        help=(
+            "speak one short sample with the voice a full run would use, write "
+            "<name>.voice-preview.(wav|mp3) beside the subtitle, and exit"
         ),
     )
     voices.add_argument("--piper-model", help="path to a piper .onnx voice (default: $PIPER_MODEL or models/*.onnx)")
@@ -320,8 +333,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _list_voices() -> int:
+def _list_voices(path: str = None) -> int:
     """Say what this machine can actually speak with, without rendering anything."""
+    language = None
+    if path and os.path.exists(path):
+        try:
+            from subtitle_io import load_subtitles
+
+            loaded = load_subtitles(path, normalize=True)
+            language = (detect_language(" ".join(cue.text for cue in loaded.cues)) or "en").lower()
+            print(f"Subtitle language: {language} -- offering only {language} voices\n")
+        except Exception as e:
+            print(f"Could not read {path} for language detection ({type(e).__name__}: {str(e)[:60]})\n")
+
     print("Engines")
     for name, engine_class in ENGINE_CLASSES.items():
         engine = engine_class(model=find_piper_model()) if name == "piper" else engine_class()
@@ -329,7 +353,9 @@ def _list_voices() -> int:
         print(f"  {name:9s} {'available  ' if ok else 'unavailable'}: {reason}")
 
     models = find_piper_models()
-    print(f"\nPiper voices on disk ({len(models)})")
+    if language:
+        models = [p for p in models if voice_language(p) == language]
+    print(f"\nPiper voices on disk ({len(models)})" + (f" for {language}" if language else ""))
     for path in models:
         print(f"  {os.path.basename(path):34s} {os.path.getsize(path) / 1e6:6.1f} MB")
     if not models:
@@ -339,8 +365,15 @@ def _list_voices() -> int:
         print("  --piper-model overrides it, --auto-speakers gives each speaker one")
 
     print("\nedge_tts voices (--auto-voice picks from these)")
-    for gender, names in AUTO_VOICES.items():
-        print(f"  {gender:8s} {', '.join(names)}")
+    codes = [language] if language else list(EDGE_VOICE_CHOICES)
+    for code in codes:
+        choices = EDGE_VOICE_CHOICES.get(code)
+        if not choices:
+            print(f"  {code}: no built-in edge_tts voice list")
+            continue
+        for gender in ("female", "male"):
+            names = choices[gender]
+            print(f"  {code} {gender:8s} {', '.join(names)}")
 
     try:
         import pyttsx3
@@ -384,12 +417,20 @@ def main(argv=None) -> int:
         print(GUIDE)
         return EXIT_OK
 
-    if args.voices:
-        return _list_voices()
-
     path = args.path or args.subtitle
-    if not path:
+    if args.voices:
+        return _list_voices(path)
+
+    if not path and args.voice_preview is None:
         parser.error("give the subtitle file, e.g.  subtitle_to_audio.py movie.srt")
+
+    if args.voice_preview is not None:
+        try:
+            ok = asyncio.run(_run_voice_preview(args, path))
+        except KeyboardInterrupt:
+            print("\nInterrupted; no preview written.")
+            return EXIT_INTERRUPTED
+        return EXIT_OK if ok else EXIT_SETUP_ERROR
 
     if args.clear_cache:
         removed = RenderCache(args.cache_dir).clear()
@@ -436,6 +477,25 @@ def main(argv=None) -> int:
         print("STRICT GATE FAILED: " + "; ".join(report["strict"]["reasons"]))
         return EXIT_STRICT_FAILED
     return EXIT_OK
+
+
+async def _run_voice_preview(args, path):
+    """Speak one short sample with the voice a full run would use."""
+    result = await generate_voice_preview(
+        path,
+        engine=args.engine,
+        voice=None if args.auto_voice else args.voice,
+        gender=args.gender,
+        piper_model=args.piper_model,
+        sample_text=args.voice_preview or None,
+        output_dir=args.output_dir,
+        edge_proxy=args.edge_proxy,
+        pitch=args.pitch,
+        volume=args.volume,
+        piper_noise=args.piper_noise,
+        piper_noise_w=args.piper_noise_w,
+    )
+    return result is not None
 
 
 async def _run(args, path, lexicon, speaker_voices):

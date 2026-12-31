@@ -199,7 +199,9 @@ def test_latin_language_detection_and_auto_voice():
     assert te.detect_language("Guten Tag, wie geht es Ihnen?") == "de"
     assert te.detect_language("Hola, ¿cómo estás?") == "es"
     assert te.detect_language("Hello there") is None
-    assert te.pick_auto_voice("Bonjour, je suis ici avec vous.", "male") == te.EDGE_VOICES_BY_LANG["fr"]
+    chosen = te.pick_auto_voice("Bonjour, je suis ici avec vous.", "male")
+    assert chosen == te.EDGE_VOICE_CHOICES["fr"]["male"][0]
+    assert te.voice_language(chosen) == "fr"
 
 
 # ----------------------------------------------------------- engine behaviour

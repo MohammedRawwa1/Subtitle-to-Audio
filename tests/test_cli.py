@@ -23,6 +23,7 @@ DOCUMENTED_FLAGS = [
     "--output-dir",
     "--engine",
     "--voice",
+    "--voice-preview",
     "--piper-model",
     "--gender",
     "--auto-voice",

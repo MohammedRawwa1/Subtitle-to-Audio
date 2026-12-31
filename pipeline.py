@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 
 from pydub import AudioSegment
 from pydub.silence import detect_nonsilent
@@ -42,7 +43,6 @@ from pipeline_core import (
 )
 from subtitle_io import apply_lexicon, load_subtitles
 from tts_engines import (
-    EDGE_VOICE_DEFAULT,
     PIPER_DETERMINISTIC_NOISE_W,
     RenderCache,
     build_chain,
@@ -54,10 +54,19 @@ from tts_engines import (
     load_rendered,
     parse_rate_pct,
     pick_auto_voice,
+    voice_language,
+    voices_for_language,
 )
 from voice_metrics import clipped_percent
 
-__all__ = ["generate_audio", "measure_alignment", "AUTO_SPEAKER_POOL", "POSITION_TOLERANCE_MS"]
+__all__ = [
+    "generate_audio",
+    "generate_voice_preview",
+    "measure_alignment",
+    "AUTO_SPEAKER_POOL",
+    "POSITION_TOLERANCE_MS",
+    "AdaptiveConcurrency",
+]
 
 # Voices to rotate through when speaker labels are detected and no explicit map is
 # given. piper is one model per file, so its pool comes from --speaker-voices.
@@ -67,8 +76,92 @@ AUTO_SPEAKER_POOL = {
     "pyttsx3": [],
 }
 
+# A short sample spoken in the subtitle language, so a voice preview is realistic.
+VOICE_PREVIEW_TEXT = {
+    "en": "This is a preview of the selected voice.",
+    "ar": "\u0647\u0630\u0647 \u0645\u0639\u0627\u064a\u0646\u0629 \u0644\u0644\u0635\u0648\u062a \u0627\u0644\u0645\u062e\u062a\u0627\u0631.",
+    "fr": "Ceci est un aper\u00e7u de la voix s\u00e9lectionn\u00e9e.",
+    "de": "Dies ist eine Vorschau der ausgew\u00e4hlten Stimme.",
+    "es": "Esta es una muestra de la voz seleccionada.",
+    "pt": "Esta \u00e9 uma amostra da voz selecionada.",
+    "it": "Questa \u00e8 un'anteprima della voce selezionata.",
+    "nl": "Dit is een voorbeeld van de gekozen stem.",
+    "tr": "Bu, se\u00e7ilen sesin bir \u00f6nizlemesidir.",
+    "ru": "\u042d\u0442\u043e \u043e\u0431\u0440\u0430\u0437\u0435\u0446 \u0432\u044b\u0431\u0440\u0430\u043d\u043d\u043e\u0433\u043e \u0433\u043e\u043b\u043e\u0441\u0430.",
+    "zh": "\u8fd9\u662f\u6240\u9009\u8bed\u97f3\u7684\u8bd5\u542c\u7247\u6bb5\u3002",
+    "ja": "\u3053\u308c\u306f\u9078\u629e\u3057\u305f\u97f3\u58f0\u306e\u30d7\u30ec\u30d3\u30e5\u30fc\u3067\u3059\u3002",
+    "ko": "\uc120\ud0dd\ud55c \uc74c\uc131\uc758 \ubbf8\ub9ac \ub4e3\uae30\uc785\ub2c8\ub2e4.",
+    "he": "\u05d6\u05d4\u05d5 \u05e7\u05d8\u05e2 \u05d4\u05d0\u05d6\u05e0\u05d4 \u05dc\u05e7\u05d5\u05dc \u05d4\u05e0\u05d1\u05d7\u05e8.",
+    "el": "\u0391\u03c5\u03c4\u03cc \u03b5\u03af\u03bd\u03b1\u03b9 \u03ad\u03bd\u03b1 \u03b4\u03b5\u03af\u03b3\u03bc\u03b1 \u03c4\u03b7\u03c2 \u03b5\u03c0\u03b9\u03bb\u03b5\u03b3\u03bc\u03ad\u03bd\u03b7\u03c2 \u03c6\u03c9\u03bd\u03ae\u03c2.",
+    "hi": "\u092f\u0939 \u091a\u0941\u0928\u0940 \u0917\u0908 \u0906\u0935\u093e\u091c\u093c \u0915\u093e \u090f\u0915 \u0928\u092e\u0942\u0928\u093e \u0939\u0948\u0964",
+    "th": "\u0e19\u0e35\u0e48\u0e04\u0e37\u0e2d\u0e15\u0e31\u0e27\u0e2d\u0e22\u0e48\u0e32\u0e07\u0e40\u0e2a\u0e35\u0e22\u0e07\u0e17\u0e35\u0e48\u0e40\u0e25\u0e37\u0e2d\u0e01",
+}
+
 POSITION_TOLERANCE_MS = 150
 CLIPPING_WARN_PCT = 0.05  # percent of samples in full-scale runs that signals distortion
+
+
+class AdaptiveConcurrency:
+    """Keep parallel renders between 1 and 4, based on what the engine does.
+
+    Starts low. After a short run of healthy renders the limit goes up by one,
+    up to 4. A failed render, or a render much slower than usual (contention),
+    brings the limit back down. An explicit --concurrency fixes it instead.
+    """
+
+    def __init__(
+        self, minimum: int = 1, maximum: int = 4, start: int = None, ramp_after: int = 2, slow_factor: float = 1.6
+    ):
+        self.minimum = max(1, int(minimum))
+        self.maximum = max(self.minimum, int(maximum))
+        initial = self.minimum if start is None else int(start)
+        self.limit = max(self.minimum, min(self.maximum, initial))
+        self.ramp_after = max(1, int(ramp_after))
+        self.slow_factor = float(slow_factor)
+        self.active = 0
+        self.peak = self.limit
+        self._streak = 0
+        self._ewma = None
+        self._condition = asyncio.Condition()
+
+    async def __aenter__(self):
+        async with self._condition:
+            await self._condition.wait_for(lambda: self.active < self.limit)
+            self.active += 1
+        return self
+
+    async def __aexit__(self, *exc_info):
+        async with self._condition:
+            self.active -= 1
+            self._condition.notify_all()
+
+    def record_success(self, elapsed: float) -> None:
+        elapsed = max(0.0, float(elapsed))
+        slow = self._ewma is not None and elapsed > self._ewma * self.slow_factor
+        self._ewma = elapsed if self._ewma is None else 0.7 * self._ewma + 0.3 * elapsed
+        if slow:
+            self._streak = 0
+            return
+        self._streak += 1
+        if self._streak >= self.ramp_after and self.limit < self.maximum:
+            self.limit += 1
+            self.peak = max(self.peak, self.limit)
+            self._streak = 0
+
+    def record_failure(self) -> None:
+        self._streak = 0
+        if self.limit > self.minimum:
+            self.limit -= 1
+
+    @property
+    def stats(self) -> dict:
+        return {
+            "mode": "fixed" if self.minimum == self.maximum else "smart",
+            "minimum": self.minimum,
+            "maximum": self.maximum,
+            "limit": self.limit,
+            "peak": self.peak,
+        }
 
 
 def measure_alignment(
@@ -117,8 +210,29 @@ def measure_alignment(
     return result
 
 
+def _edge_speaker_pool(language: str | None = None) -> list[str]:
+    """Rotating voices for speakers: same language, alternating genders."""
+    females = voices_for_language(language, "female")
+    males = voices_for_language(language, "male")
+    if not females and not males:
+        return list(AUTO_SPEAKER_POOL.get("edge_tts") or [])
+    pool = []
+    for index in range(max(len(females), len(males))):
+        if index < len(females):
+            pool.append(females[index])
+        if index < len(males):
+            pool.append(males[index])
+    return pool
+
+
 def _speaker_voice_map(
-    units, engine_name: str, default_voice: str, speaker_voices: dict, auto_speakers: bool, piper_models=()
+    units,
+    engine_name: str,
+    default_voice: str,
+    speaker_voices: dict,
+    auto_speakers: bool,
+    piper_models=(),
+    language: str = None,
 ) -> dict:
     """Assign a voice to every speaker label, in order of first appearance."""
     order = []
@@ -128,7 +242,11 @@ def _speaker_voice_map(
     if not order:
         return {}
 
-    pool = list(AUTO_SPEAKER_POOL.get(engine_name) or [])
+    if engine_name == "edge_tts":
+        # Only voices of the subtitle language are offered to speakers.
+        pool = _edge_speaker_pool(language)
+    else:
+        pool = list(AUTO_SPEAKER_POOL.get(engine_name) or [])
     if engine_name == "piper":
         # Every installed voice model is a distinct offline voice.
         pool = list(piper_models)
@@ -352,14 +470,16 @@ async def generate_audio(
     if loaded.out_of_order:
         print(f"  timeline: {loaded.out_of_order} out-of-order cue boundary(ies) reordered")
 
-    # Pick the offline voice by the subtitles' writing system, so a voice installed for
-    # one language cannot silently read another language's file.
-    lang_hint = detect_language(" ".join(cue.text for cue in loaded.cues))
-    piper_models = find_piper_models(piper_model, prefer_lang=lang_hint)
+    # Pick the language once from the whole subtitle text, then keep every voice
+    # choice inside that language -- including fallbacks.
+    joined_text = " ".join(cue.text for cue in loaded.cues)
+    lang_hint = detect_language(joined_text)
+    language = (lang_hint or "en").lower()
+    print(f"Subtitle language: {language} ({'detected from the text' if lang_hint else 'default English'})")
+    piper_models = find_piper_models(piper_model, prefer_lang=language)
     default_piper = piper_models[0] if piper_models else piper_model
     if default_piper and len(piper_models) > 1:
-        why = f"matches the {lang_hint} text" if lang_hint else "Latin text prefers English"
-        print(f"Piper voice: {os.path.basename(default_piper)} ({why}; {len(piper_models)} installed)")
+        print(f"Piper voice: {os.path.basename(default_piper)} (matches the {language} text; {len(piper_models)} installed)")
     try:
         chain = build_chain(
             engine,
@@ -374,6 +494,7 @@ async def generate_audio(
             edge_volume=volume,
             piper_noise=piper_noise,
             piper_noise_w=piper_noise_w,
+            language=language,
         )
     except (RuntimeError, ValueError) as e:
         print(f"Cannot start a TTS engine: {e}")
@@ -397,20 +518,47 @@ async def generate_audio(
 
     # Parallelism only pays off for engines that wait on the network. piper is CPU
     # bound and onnxruntime already uses every core (measured: 4 and 8 concurrent
-    # renders are no faster, and 8 is slower), so it defaults to serial.
+    # renders are no faster, and 8 is slower). Without --concurrency the gate is
+    # smart: it moves between 1 and 4 based on how renders behave.
     if concurrency:
-        effective_concurrency = max(1, int(concurrency))
+        limit = max(1, int(concurrency))
+        concurrency_gate = AdaptiveConcurrency(minimum=limit, maximum=limit, start=limit)
+        print(f"Rendering: {limit} line(s) in parallel (fixed)")
     else:
-        effective_concurrency = 4 if chain[0].needs_network else 1
-    print(f"Rendering: {effective_concurrency} line(s) in parallel")
+        start = 2 if chain[0].needs_network else 1
+        concurrency_gate = AdaptiveConcurrency(minimum=1, maximum=4, start=start)
+        print(
+            f"Rendering: smart concurrency {concurrency_gate.minimum}-{concurrency_gate.maximum}, "
+            f"starting at {concurrency_gate.limit} line(s) in parallel"
+        )
 
+    if voice:
+        voice_lang = voice_language(voice)
+        if voice_lang and voice_lang != language:
+            print(
+                f"  warning: voice {voice} speaks '{voice_lang}', the subtitles are '{language}'; "
+                f"choosing a {language} voice instead"
+            )
+            voice = None
     if voice is None:
         if chain and chain[0].name == "edge_tts":
-            joined = " ".join(cue.text for cue in loaded.cues)
-            voice = pick_auto_voice(joined, gender)
-            print(f"Auto-picked edge_tts voice: {voice}")
+            voice = pick_auto_voice(joined_text, gender, language=language)
+            print(f"Auto-picked edge_tts voice: {voice} ({language}, {gender})")
         else:
-            voice = EDGE_VOICE_DEFAULT
+            voice = None
+
+    if speaker_voices:
+        compatible = {}
+        for speaker, hint in speaker_voices.items():
+            hint_lang = voice_language(hint)
+            if hint_lang and hint_lang != language:
+                print(
+                    f"  note: --speaker-voices {speaker}={hint} is for '{hint_lang}', the subtitles are "
+                    f"'{language}'; using a {language} voice instead"
+                )
+                continue
+            compatible[speaker] = hint
+        speaker_voices = compatible
 
     known_speakers = {name.upper() for name in speaker_voices} if speaker_voices else None
     units = build_units(loaded.cues, stitch=stitch, known_speakers=known_speakers, auto_speakers=auto_speakers)
@@ -439,6 +587,7 @@ async def generate_audio(
             speaker_voices or {},
             auto_speakers,
             piper_models=piper_models or (),
+            language=language,
         )
         for engine_obj in chain
     }
@@ -462,12 +611,11 @@ async def generate_audio(
     disabled: set[str] = set()
     failures: dict[str, int] = {e.name: 0 for e in chain}
     fallback_used: set[str] = set()
-    semaphore = asyncio.Semaphore(effective_concurrency)
     engine_condition = asyncio.Condition()
     active_renders = {e.name: 0 for e in chain}
 
     async def render_unit(index: int, unit):
-        async with semaphore:
+        async with concurrency_gate:
             try:
                 for engine_obj in chain:
                     engine_name = engine_obj.name
@@ -486,6 +634,7 @@ async def generate_audio(
                     result = None
                     completed = False
                     tripped = False
+                    started = time.monotonic()
                     try:
                         result = await _fit_with_engine(
                             engine_obj,
@@ -498,6 +647,10 @@ async def generate_audio(
                             index=index,
                         )
                         completed = True
+                        if result is not None:
+                            concurrency_gate.record_success(time.monotonic() - started)
+                        else:
+                            concurrency_gate.record_failure()
                     finally:
                         async with engine_condition:
                             active_renders[engine_name] -= 1
@@ -532,6 +685,7 @@ async def generate_audio(
                 return None
             except Exception as e:
                 # One bad line must never take the run down with it.
+                concurrency_gate.record_failure()
                 print(f"  unit {index + 1} failed unexpectedly: {type(e).__name__}: {str(e)[:160]}")
                 return None
 
@@ -736,8 +890,14 @@ async def generate_audio(
         byte_identical=byte_identical,
         pitch=pitch,
         volume=volume,
+        language=language,
+        concurrency=concurrency_gate.stats,
     )
     _print_report(report)
+    print(
+        f"Concurrency: {concurrency_gate.stats['mode']} {concurrency_gate.limit} in parallel "
+        f"(peak {concurrency_gate.peak}, range {concurrency_gate.minimum}-{concurrency_gate.maximum})"
+    )
     if report_path:
         try:
             _write_report(report_path, report)
@@ -748,6 +908,99 @@ async def generate_audio(
         print(f"Render cache kept: {cache_store.directory}")
     print("=" * 64)
     return report
+
+
+async def generate_voice_preview(
+    path: str = None,
+    *,
+    engine: str = "auto",
+    voice: str = None,
+    gender: str = "female",
+    piper_model: str = None,
+    sample_text: str = None,
+    output_dir: str = None,
+    edge_proxy: str = None,
+    pitch: str = "+0Hz",
+    volume: str = "+0%",
+    piper_noise: float = None,
+    piper_noise_w: float = None,
+) -> str | None:
+    """Speak one short sample with the voice a full run would use, then stop.
+
+    The language comes from the subtitle text when a file is given. The voice,
+    engine and fallback chain are resolved the same way as in a real run, so what
+    you hear is what the long job will use.
+    """
+    subtitle_text = ""
+    if path:
+        try:
+            loaded = load_subtitles(path, normalize=True)
+        except (FileNotFoundError, ValueError, OSError) as e:
+            print(f"Cannot read subtitles: {e}")
+            return None
+        subtitle_text = " ".join(cue.text for cue in loaded.cues)
+
+    language = (detect_language(subtitle_text) or "en").lower()
+    print(f"Voice preview: language {language}")
+
+    if voice:
+        voice_lang = voice_language(voice)
+        if voice_lang and voice_lang != language:
+            print(
+                f"  warning: voice {voice} speaks '{voice_lang}', the subtitles are '{language}'; "
+                f"choosing a {language} voice instead"
+            )
+            voice = None
+    if voice is None:
+        voice = pick_auto_voice(subtitle_text, gender, language=language)
+
+    piper_models = find_piper_models(piper_model, prefer_lang=language)
+    default_piper = piper_models[0] if piper_models else piper_model
+    try:
+        chain = build_chain(
+            engine,
+            piper_model=default_piper,
+            edge_proxy=edge_proxy,
+            edge_pitch=pitch,
+            edge_volume=volume,
+            piper_noise=piper_noise,
+            piper_noise_w=piper_noise_w,
+            language=language,
+            verbose=False,
+        )
+    except (RuntimeError, ValueError) as e:
+        print(f"Cannot start a TTS engine: {e}")
+        return None
+
+    text = sample_text or VOICE_PREVIEW_TEXT.get(language) or VOICE_PREVIEW_TEXT["en"]
+    stem = os.path.splitext(os.path.basename(path))[0] if path else "voice"
+    directory = output_dir or (os.path.dirname(os.path.abspath(path)) if path else os.getcwd())
+    failed = []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for engine_obj in chain:
+            if engine_obj.name == "edge_tts":
+                chosen = engine_obj.resolve_voice(voice, gender)
+            elif engine_obj.name == "piper":
+                chosen = engine_obj.resolve_voice(default_piper, gender)
+            else:
+                chosen = engine_obj.resolve_voice(None, gender)
+            ext = ".mp3" if engine_obj.name == "edge_tts" else ".wav"
+            tmp_path = os.path.join(tmpdir, f"preview_{engine_obj.name}{ext}")
+            if not await engine_obj.render_async(text, chosen, engine_obj.base_speed, tmp_path):
+                failed.append(engine_obj.name)
+                continue
+            target = os.path.join(directory, f"{stem}.voice-preview{ext}")
+            try:
+                os.makedirs(directory, exist_ok=True)
+                shutil.copyfile(tmp_path, target)
+            except OSError as e:
+                print(f"Cannot write voice preview: {e}")
+                return None
+            print(f"Voice preview ({engine_obj.name}, voice: {chosen or 'default'}): {target}")
+            print(f'  sample: "{text}"')
+            return target
+    print(f"Voice preview failed on: {', '.join(failed) or 'no usable engine'}")
+    return None
 
 
 def _write_report(path: str, report: dict) -> None:
@@ -796,6 +1049,8 @@ def _build_report(
     byte_identical=False,
     pitch="+0Hz",
     volume="+0%",
+    language=None,
+    concurrency=None,
 ) -> dict:
     fits = [r["fit"] for r in records] or [0.0]
     cuts = [(r["unit"], r["cut_ms"]) for r in records if r["cut_ms"]]
@@ -856,6 +1111,8 @@ def _build_report(
         "bleeds": {"count": len(bleeds), "total_ms": sum(b for _, b in bleeds), "units": bleeds},
         "overlap_trims": {"count": len(overlap_trims), "units": overlap_trims},
         "fit": {"min": min(fits), "mean": round(sum(fits) / len(fits), 4), "max": max(fits)},
+        "language": language,
+        "concurrency": concurrency or {},
         "engines": [e.name for e in chain],
         "fallback_engines": sorted(fallback_used),
         "speaker_voices": voices,
@@ -934,6 +1191,8 @@ def _print_report(report: dict) -> None:
             f"  audio validation    : {validation.get('units_with_clipping', 0)} clipped, "
             f"{validation.get('silent_units', 0)} silent"
         )
+    if report.get("language"):
+        print(f"  language            : {report['language']}")
     print(f"  engines             : {', '.join(report['engines'])}")
     if report["fallback_engines"]:
         print(f"  fell back to        : {', '.join(report['fallback_engines'])}")

@@ -42,6 +42,10 @@ __all__ = [
     "EDGE_VOICE_DEFAULT",
     "AUTO_VOICES",
     "EDGE_VOICES_BY_LANG",
+    "EDGE_VOICE_CHOICES",
+    "voices_for_language",
+    "voice_language",
+    "is_voice_compatible",
     "pick_auto_voice",
     "detect_voice_gender",
     "find_piper_model",
@@ -66,31 +70,88 @@ PIPER_DETERMINISTIC_NOISE_W = 0.0
 EDGE_VOICE_DEFAULT = "en-US-JennyNeural"
 ARABIC_EDGE_VOICE = "ar-AE-HamdanNeural"
 
+# Edge neural voices per language and gender. Gender is independent of language:
+# every language with both a male and a female voice offers both.
+EDGE_VOICE_CHOICES = {
+    "en": {
+        "female": ["en-US-AriaNeural", "en-US-JennyNeural", "en-US-SarahNeural"],
+        "male": ["en-US-GuyNeural", "en-US-BrianNeural", "en-US-DavisNeural"],
+    },
+    "ar": {
+        "female": ["ar-EG-SalmaNeural", "ar-SA-ZariyahNeural"],
+        "male": [ARABIC_EDGE_VOICE, "ar-SA-HamedNeural", "ar-EG-ShakirNeural"],
+    },
+    "fr": {
+        "female": ["fr-FR-DeniseNeural", "fr-FR-EloiseNeural", "fr-CA-SylvieNeural"],
+        "male": ["fr-FR-HenriNeural", "fr-CA-AntoineNeural", "fr-CA-ThierryNeural"],
+    },
+    "de": {
+        "female": ["de-DE-KatjaNeural", "de-DE-AmalaNeural"],
+        "male": ["de-DE-ConradNeural", "de-DE-KillianNeural"],
+    },
+    "es": {
+        "female": ["es-ES-ElviraNeural", "es-ES-AbrilNeural"],
+        "male": ["es-ES-AlvaroNeural", "es-ES-ArnauNeural"],
+    },
+    "pt": {
+        "female": ["pt-BR-FranciscaNeural", "pt-BR-ThalitaNeural"],
+        "male": ["pt-BR-AntonioNeural", "pt-BR-FabioNeural"],
+    },
+    "it": {
+        "female": ["it-IT-ElsaNeural", "it-IT-IsabellaNeural"],
+        "male": ["it-IT-DiegoNeural", "it-IT-GianniNeural"],
+    },
+    "nl": {
+        "female": ["nl-NL-ColetteNeural", "nl-NL-FennaNeural"],
+        "male": ["nl-NL-MaartenNeural"],
+    },
+    "tr": {
+        "female": ["tr-TR-EmelNeural"],
+        "male": ["tr-TR-AhmetNeural"],
+    },
+    "ru": {
+        "female": ["ru-RU-SvetlanaNeural"],
+        "male": ["ru-RU-DmitryNeural"],
+    },
+    "zh": {
+        "female": ["zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural"],
+        "male": ["zh-CN-YunjianNeural", "zh-CN-YunxiNeural"],
+    },
+    "ja": {
+        "female": ["ja-JP-NanamiNeural"],
+        "male": ["ja-JP-KeitaNeural"],
+    },
+    "ko": {
+        "female": ["ko-KR-SunHiNeural"],
+        "male": ["ko-KR-InJoonNeural"],
+    },
+    "he": {
+        "female": ["he-IL-HilaNeural"],
+        "male": ["he-IL-AvriNeural"],
+    },
+    "el": {
+        "female": ["el-GR-AthinaNeural"],
+        "male": ["el-GR-NestorasNeural"],
+    },
+    "hi": {
+        "female": ["hi-IN-SwaraNeural"],
+        "male": ["hi-IN-MadhurNeural"],
+    },
+    "th": {
+        "female": ["th-TH-PremwadeeNeural"],
+        "male": ["th-TH-NiwatNeural"],
+    },
+}
+
+# English gender pools, kept for callers that expect a fixed English list.
 AUTO_VOICES = {
-    "female": ["en-US-AriaNeural", "en-US-JennyNeural", "en-US-SarahNeural"],
-    "male": ["en-US-GuyNeural", "en-US-BrianNeural", "en-US-DavisNeural"],
+    "female": list(EDGE_VOICE_CHOICES["en"]["female"]),
+    "male": list(EDGE_VOICE_CHOICES["en"]["male"]),
     "neutral": ["en-US-JennyNeural"],
 }
 
 # A language hint picks a matching edge_tts voice even when the text is Latin.
-EDGE_VOICES_BY_LANG = {
-    "ar": ARABIC_EDGE_VOICE,
-    "fr": "fr-FR-DeniseNeural",
-    "de": "de-DE-KatjaNeural",
-    "es": "es-ES-ElviraNeural",
-    "pt": "pt-BR-FranciscaNeural",
-    "it": "it-IT-ElsaNeural",
-    "nl": "nl-NL-ColetteNeural",
-    "tr": "tr-TR-EmelNeural",
-    "ru": "ru-RU-SvetlanaNeural",
-    "zh": "zh-CN-XiaoxiaoNeural",
-    "ja": "ja-JP-NanamiNeural",
-    "ko": "ko-KR-SunHiNeural",
-    "he": "he-IL-HilaNeural",
-    "el": "el-GR-AthinaNeural",
-    "hi": "hi-IN-SwaraNeural",
-    "th": "th-TH-PremwadeeNeural",
-}
+EDGE_VOICES_BY_LANG = {code: choices["female"][0] for code, choices in EDGE_VOICE_CHOICES.items()}
 
 _FEMALE_CUES = [
     "woman",
@@ -174,14 +235,78 @@ def detect_voice_gender(text: str) -> str:
     return "neutral"
 
 
-def pick_auto_voice(text: str, gender: str = None) -> str:
-    """Best edge_tts ShortName for this text; the text's language wins."""
+# Language names found in SAPI voice names and ids.
+_LANGUAGE_NAMES = {
+    "en": ("english",),
+    "ar": ("arabic",),
+    "fr": ("french", "fran\u00e7ais", "francais"),
+    "de": ("german", "deutsch"),
+    "es": ("spanish", "espa\u00f1ol", "espanol"),
+    "pt": ("portuguese", "portugu\u00eas", "portugues"),
+    "it": ("italian", "italiano"),
+    "nl": ("dutch", "nederlands"),
+    "tr": ("turkish", "t\u00fcrk\u00e7e", "turkce"),
+    "ru": ("russian",),
+    "zh": ("chinese", "mandarin"),
+    "ja": ("japanese",),
+    "ko": ("korean",),
+    "he": ("hebrew",),
+    "el": ("greek",),
+    "hi": ("hindi",),
+    "th": ("thai",),
+}
+
+
+def voice_language(voice: str) -> str | None:
+    """Language code of a voice name, file or SAPI id, or None when unknown.
+
+    Handles edge_tts ShortNames ("fr-FR-DeniseNeural"), piper model files
+    ("ar_JO-kareem-medium.onnx") and SAPI ids/names ("TTS_MS_EN-US_ZIRA_11.0",
+    "Microsoft Zira Desktop - English (United States)").
+    """
+    if not voice:
+        return None
+    name = os.path.basename(str(voice).replace("\\", "/"))
+    for match in re.finditer(r"(?<![A-Za-z])([a-z]{2,3})[_-]([a-z]{2})(?![A-Za-z])", name, re.IGNORECASE):
+        code = match.group(1).lower()
+        if code in _LANGUAGE_NAMES:
+            return code
+    lowered = name.lower()
+    for code, names in _LANGUAGE_NAMES.items():
+        if any(word in lowered for word in names):
+            return code
+    return None
+
+
+def is_voice_compatible(voice: str, language: str | None) -> bool:
+    """True when the voice belongs to `language` or its language is unknown."""
+    if not language:
+        return True
+    found = voice_language(voice)
+    return found is None or found == language.lower()
+
+
+def voices_for_language(language: str | None, gender: str = None) -> list[str]:
+    """edge_tts voices that speak `language` ("en" when not given), by gender."""
+    choices = EDGE_VOICE_CHOICES.get((language or "en").lower())
+    if not choices:
+        return []
+    if gender in ("female", "male"):
+        return list(choices[gender])
+    return list(choices["female"]) + list(choices["male"])
+
+
+def pick_auto_voice(text: str, gender: str = None, language: str = None) -> str:
+    """Best edge_tts ShortName for this text; language and gender are separate."""
     try:
-        language = detect_language(text)
-        if language in EDGE_VOICES_BY_LANG:
-            return EDGE_VOICES_BY_LANG[language]
+        code = (language or detect_language(text) or "en").lower()
+        choices = EDGE_VOICE_CHOICES.get(code)
+        if not choices:
+            code, choices = "en", EDGE_VOICE_CHOICES["en"]
         chosen = gender if gender in ("female", "male") else detect_voice_gender(text)
-        candidates = AUTO_VOICES.get(chosen, AUTO_VOICES["neutral"])
+        if chosen not in ("female", "male"):
+            chosen = "female"
+        candidates = choices.get(chosen) or choices["female"]
         return candidates[0] if candidates else EDGE_VOICE_DEFAULT
     except Exception:
         return EDGE_VOICE_DEFAULT
@@ -611,7 +736,11 @@ def find_piper_models(explicit: str = None, prefer_lang: str = None) -> list[str
             if resolved not in pinned and resolved not in discovered:
                 discovered.append(resolved)
 
-    return pinned + order_piper_models(discovered, preferred=prefer_lang or "en")
+    ordered = order_piper_models(discovered, preferred=prefer_lang or "en")
+    if prefer_lang:
+        # Fallback protection: never offer a voice for another language.
+        ordered = [path for path in ordered if voice_language(path) == prefer_lang.lower()]
+    return pinned + ordered
 
 
 def find_piper_model(explicit: str = None, prefer_lang: str = None) -> str | None:
@@ -631,9 +760,10 @@ class TTSEngine:
     is_async = True  # False -> render() blocks and is run in a thread
     needs_network = False  # True -> probed before the run (installed != reachable)
 
-    def __init__(self, *, base_speed: float = 1.0, max_speed: float = 1.3):
+    def __init__(self, *, base_speed: float = 1.0, max_speed: float = 1.3, language: str = None):
         self.base_speed = max(1e-6, float(base_speed))
         self.max_speed = max(self.base_speed, float(max_speed))
+        self.language = language.lower() if language else None
 
     # --- introspection -----------------------------------------------------
     def available(self) -> tuple[bool, str]:
@@ -679,8 +809,9 @@ class EdgeEngine(TTSEngine):
         proxy: str = None,
         pitch: str = "+0Hz",
         volume: str = "+0%",
+        language: str = None,
     ):
-        super().__init__(base_speed=base_speed, max_speed=max_speed)
+        super().__init__(base_speed=base_speed, max_speed=max_speed, language=language)
         self.retries = max(1, int(retries))
         self.pitch = str(pitch or "+0Hz")
         self.volume = str(volume or "+0%")
@@ -711,11 +842,11 @@ class EdgeEngine(TTSEngine):
                 voice_hint = None
             elif "/" in str(voice_hint) or "\\" in str(voice_hint):
                 voice_hint = None
-        if voice_hint:
+        # Fallback protection: a hint for another language is ignored, and the
+        # automatic choice stays inside the engine's own language.
+        if voice_hint and is_voice_compatible(voice_hint, self.language):
             return voice_hint
-        chosen = gender if gender in ("female", "male") else "neutral"
-        candidates = AUTO_VOICES.get(chosen) or AUTO_VOICES["neutral"]
-        return candidates[0] if candidates else EDGE_VOICE_DEFAULT
+        return pick_auto_voice("", gender, language=self.language)
 
     @staticmethod
     def _fmt(speed: float) -> str:
@@ -766,9 +897,10 @@ class PiperEngine(TTSEngine):
         max_speed: float = 1.3,
         noise_scale: float = None,
         noise_w: float = None,
+        language: str = None,
     ):
         natural_max = 1.0 / PIPER_MIN_LENGTH_SCALE
-        super().__init__(base_speed=base_speed, max_speed=min(max_speed, natural_max))
+        super().__init__(base_speed=base_speed, max_speed=min(max_speed, natural_max), language=language)
         self.model = model
         self.noise_scale = noise_scale
         self.noise_w = noise_w
@@ -791,7 +923,7 @@ class PiperEngine(TTSEngine):
         return max(6.0, PIPER_MS_PER_CHAR * (self.base_speed / max(speed, 1e-6)) ** PIPER_LS_EXPONENT)
 
     def resolve_voice(self, voice_hint: str = None, gender: str = None) -> str:
-        if voice_hint and os.path.exists(voice_hint):
+        if voice_hint and os.path.exists(voice_hint) and is_voice_compatible(voice_hint, self.language):
             return os.path.abspath(voice_hint)
         return self.model
 
@@ -859,8 +991,16 @@ class Pyttsx3Engine(TTSEngine):
     label = "pyttsx3 (SAPI5, offline)"
     is_async = False
 
-    def __init__(self, *, base_wpm: int = 165, max_wpm: int = 280, base_speed: float = 1.0, max_speed: float = 1.3):
-        super().__init__(base_speed=base_speed, max_speed=min(max_speed, max_wpm / base_wpm))
+    def __init__(
+        self,
+        *,
+        base_wpm: int = 165,
+        max_wpm: int = 280,
+        base_speed: float = 1.0,
+        max_speed: float = 1.3,
+        language: str = None,
+    ):
+        super().__init__(base_speed=base_speed, max_speed=min(max_speed, max_wpm / base_wpm), language=language)
         self.base_wpm = int(base_wpm)
         self.max_wpm = int(max_wpm)
         self._engine = None
@@ -886,13 +1026,19 @@ class Pyttsx3Engine(TTSEngine):
         try:
             engine = self._get_engine()
             voices = engine.getProperty("voices") or []
+            if self.language:
+                # Fallback protection: only a voice for this language is usable.
+                voices = [v for v in voices if is_voice_compatible(f"{v.name or ''} {v.id or ''}", self.language)]
             for v in voices:
                 blob = f"{(v.name or '').lower()} {(v.id or '').lower()}"
                 if wanted == "male" and ("male" in blob or "david" in blob):
                     return v.id
                 if wanted == "female" and ("female" in blob or "zira" in blob):
                     return v.id
-            return voices[0].id if voices else ""
+            if self.language:
+                return voices[0].id if voices else ""
+            all_voices = engine.getProperty("voices") or []
+            return all_voices[0].id if all_voices else ""
         except Exception as e:
             print(f"  pyttsx3 voice discovery failed: {e}")
             return ""
@@ -938,6 +1084,7 @@ def build_chain(
     edge_volume: str = "+0%",
     piper_noise: float = None,
     piper_noise_w: float = None,
+    language: str = None,
     verbose: bool = True,
 ) -> list[TTSEngine]:
     """Engines to try, best first. `auto` keeps every available engine in the chain;
@@ -961,6 +1108,7 @@ def build_chain(
                 proxy=edge_proxy,
                 pitch=edge_pitch,
                 volume=edge_volume,
+                language=language,
             )
         if name == "piper":
             return PiperEngine(
@@ -969,8 +1117,11 @@ def build_chain(
                 max_speed=natural_ceiling,
                 noise_scale=piper_noise,
                 noise_w=piper_noise_w,
+                language=language,
             )
-        return Pyttsx3Engine(base_wpm=base_wpm, max_wpm=max_wpm, base_speed=base_speed, max_speed=natural_ceiling)
+        return Pyttsx3Engine(
+            base_wpm=base_wpm, max_wpm=max_wpm, base_speed=base_speed, max_speed=natural_ceiling, language=language
+        )
 
     order = list(AUTO_ORDER)
     if requested != "auto":
