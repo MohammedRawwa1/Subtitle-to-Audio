@@ -56,6 +56,26 @@ def test_edge_engine_never_falls_back_to_another_language():
     assert engine.resolve_voice("fr-FR-HenriNeural", "male") == "fr-FR-HenriNeural"
 
 
+def test_edge_engine_resolves_different_languages_per_cue():
+    engine = te.EdgeEngine(language=None)
+    assert engine.resolve_voice_for_language("en-US-GuyNeural", "male", "en") == "en-US-GuyNeural"
+    assert engine.resolve_voice_for_language("en-US-GuyNeural", "male", "ar") == te.EDGE_VOICE_CHOICES["ar"]["male"][0]
+
+
+def test_mixed_srt_cues_get_language_matched_voices():
+    from subtitle_io import Cue
+
+    cues = [
+        Cue(1, 0, 1000, "The story continues."),
+        Cue(2, 1100, 2000, "تكملة القصة."),
+    ]
+    units = pipeline.build_units(cues, language_of=lambda item: pipeline._cue_language(item.text, "ar"))
+    engine = te.EdgeEngine(language=None)
+
+    chosen = [pipeline._resolve_unit_voice(engine, unit, "en-US-GuyNeural", "male", [], False, []) for unit in units]
+    assert chosen == ["en-US-GuyNeural", te.EDGE_VOICE_CHOICES["ar"]["male"][0]]
+
+
 def test_piper_resolve_voice_ignores_another_language_model(tmp_path):
     good = tmp_path / "fr_FR-siwis-medium.onnx"
     other = tmp_path / "en_US-lessac-medium.onnx"

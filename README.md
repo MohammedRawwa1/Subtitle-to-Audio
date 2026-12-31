@@ -14,8 +14,9 @@ python subtitle_to_audio.py --guide                 # every option on one page, 
 ```
 
 On Windows, run [`batch_srt_to_audio.bat`](./batch_srt_to_audio.bat) to process every
-`.srt` file in the `srt` folder. It selects an Arabic or English Edge voice based on
-the subtitle script and saves all audio in `results`; no reports are generated.
+`.srt` file in the `srt` folder. It selects a male Edge voice for each cue based on
+the cue language, including mixed Arabic/English files, and saves all audio in
+`results`; no reports are generated.
 
 Nothing is required but the subtitle file: the engine is auto-picked, the voice is chosen
 for the text, and the output lands beside the input. Every other choice is a flag you can

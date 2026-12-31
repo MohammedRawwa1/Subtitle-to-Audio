@@ -225,6 +225,50 @@ def _edge_speaker_pool(language: str | None = None) -> list[str]:
     return pool
 
 
+_NON_LATIN_LANGUAGES = {"ar", "he", "ru", "el", "zh", "ja", "ko", "th", "hi"}
+
+
+def _cue_language(text: str, file_language: str) -> str:
+    """Choose a cue language, treating Latin text in a non-Latin file as English."""
+    detected = detect_language(text)
+    if detected:
+        return detected.lower()
+    if file_language in _NON_LATIN_LANGUAGES and any(char.isascii() and char.isalpha() for char in text):
+        return "en"
+    return file_language
+
+
+def _resolve_unit_voice(engine, unit, hint, gender, piper_models, auto_speakers, speaker_order):
+    """Resolve a voice for this utterance without crossing its detected language."""
+    language = unit.language
+    if engine.name == "edge_tts":
+        hint_language = voice_language(hint) if hint else None
+        if not hint or (hint_language and hint_language != language):
+            if auto_speakers and unit.speaker and language:
+                pool = _edge_speaker_pool(language)
+                speaker_index = speaker_order.index(unit.speaker) if unit.speaker in speaker_order else 0
+                hint = pool[speaker_index % len(pool)] if pool else None
+            else:
+                hint = pick_auto_voice(unit.speak or unit.text, gender, language=language)
+        resolve = getattr(engine, "resolve_voice_for_language", None)
+        return resolve(hint, gender, language) if resolve else engine.resolve_voice(hint, gender)
+
+    if engine.name == "piper" and language and piper_models:
+        matching_models = [model for model in piper_models if voice_language(model) == language]
+        if not matching_models:
+            return None
+        if not hint or voice_language(hint) != language or not os.path.exists(hint):
+            speaker_index = speaker_order.index(unit.speaker) if unit.speaker in speaker_order else 0
+            hint = matching_models[speaker_index % len(matching_models)] if auto_speakers else matching_models[0]
+        resolve = getattr(engine, "resolve_voice_for_language", None)
+        return resolve(hint, gender, language) if resolve else engine.resolve_voice(hint, gender)
+
+    if engine.name == "pyttsx3":
+        resolve = getattr(engine, "resolve_voice_for_language", None)
+        return resolve(hint, gender, language) if resolve else engine.resolve_voice(hint, gender)
+    return engine.resolve_voice(hint, gender)
+
+
 def _speaker_voice_map(
     units,
     engine_name: str,
@@ -470,16 +514,27 @@ async def generate_audio(
     if loaded.out_of_order:
         print(f"  timeline: {loaded.out_of_order} out-of-order cue boundary(ies) reordered")
 
-    # Pick the language once from the whole subtitle text, then keep every voice
-    # choice inside that language -- including fallbacks.
+    # Detect a file-level default for ambiguous Latin text, then use cue-level
+    # detection for mixed-language subtitles.
     joined_text = " ".join(cue.text for cue in loaded.cues)
     lang_hint = detect_language(joined_text)
     language = (lang_hint or "en").lower()
     print(f"Subtitle language: {language} ({'detected from the text' if lang_hint else 'default English'})")
-    piper_models = find_piper_models(piper_model, prefer_lang=language)
+    cue_languages = {_cue_language(cue.text, language) for cue in loaded.cues}
+    mixed_languages = len(cue_languages) > 1
+    if mixed_languages:
+        print(f"Multiple subtitle languages: {', '.join(sorted(cue_languages))}; selecting voices per cue")
+    chain_language = None if mixed_languages else language
+    piper_models = find_piper_models(piper_model, prefer_lang=chain_language)
     default_piper = piper_models[0] if piper_models else piper_model
     if default_piper and len(piper_models) > 1:
-        print(f"Piper voice: {os.path.basename(default_piper)} (matches the {language} text; {len(piper_models)} installed)")
+        if mixed_languages:
+            print(f"Piper voices: {len(piper_models)} installed; matching models will be selected per cue")
+        else:
+            print(
+                f"Piper voice: {os.path.basename(default_piper)} "
+                f"(matches the {language} text; {len(piper_models)} installed)"
+            )
     try:
         chain = build_chain(
             engine,
@@ -494,7 +549,7 @@ async def generate_audio(
             edge_volume=volume,
             piper_noise=piper_noise,
             piper_noise_w=piper_noise_w,
-            language=language,
+            language=chain_language,
         )
     except (RuntimeError, ValueError) as e:
         print(f"Cannot start a TTS engine: {e}")
@@ -534,34 +589,40 @@ async def generate_audio(
 
     if voice:
         voice_lang = voice_language(voice)
-        if voice_lang and voice_lang != language:
+        if voice_lang and voice_lang not in cue_languages:
             print(
-                f"  warning: voice {voice} speaks '{voice_lang}', the subtitles are '{language}'; "
-                f"choosing a {language} voice instead"
+                f"  warning: voice {voice} speaks '{voice_lang}', which is not present in the subtitles; "
+                "choosing voices automatically"
             )
             voice = None
-    if voice is None:
+    if voice is None and not mixed_languages:
         if chain and chain[0].name == "edge_tts":
             voice = pick_auto_voice(joined_text, gender, language=language)
             print(f"Auto-picked edge_tts voice: {voice} ({language}, {gender})")
-        else:
-            voice = None
+    elif voice is None and chain and chain[0].name == "edge_tts":
+        print(f"Auto-selecting edge_tts voices per cue ({gender})")
 
     if speaker_voices:
         compatible = {}
         for speaker, hint in speaker_voices.items():
             hint_lang = voice_language(hint)
-            if hint_lang and hint_lang != language:
+            if hint_lang and hint_lang not in cue_languages:
                 print(
-                    f"  note: --speaker-voices {speaker}={hint} is for '{hint_lang}', the subtitles are "
-                    f"'{language}'; using a {language} voice instead"
+                    f"  note: --speaker-voices {speaker}={hint} is for '{hint_lang}', which is not present "
+                    "in the subtitles; using a matching voice instead"
                 )
                 continue
             compatible[speaker] = hint
         speaker_voices = compatible
 
     known_speakers = {name.upper() for name in speaker_voices} if speaker_voices else None
-    units = build_units(loaded.cues, stitch=stitch, known_speakers=known_speakers, auto_speakers=auto_speakers)
+    units = build_units(
+        loaded.cues,
+        stitch=stitch,
+        known_speakers=known_speakers,
+        auto_speakers=auto_speakers,
+        language_of=lambda cue: _cue_language(cue.text, language),
+    )
     units, overlap_tags = apply_overlap_policy(units, overlap, total_duration_ms)
     if not units:
         print("Nothing to speak: these subtitles produced no render units")
@@ -587,11 +648,12 @@ async def generate_audio(
             speaker_voices or {},
             auto_speakers,
             piper_models=piper_models or (),
-            language=language,
+            language=chain_language,
         )
         for engine_obj in chain
     }
     voices = speaker_maps[chain[0].name]
+    speaker_order = list(voices)
     piper_model = default_piper or piper_model
     for name, hint in voices.items():
         print(f"  speaker {name} -> {hint or chain[0].name + ' default'}")
@@ -630,7 +692,21 @@ async def generate_audio(
                             continue
                         active_renders[engine_name] += 1
 
-                    voice_id = engine_obj.resolve_voice(hint, gender)
+                    voice_id = _resolve_unit_voice(
+                        engine_obj,
+                        unit,
+                        hint,
+                        gender,
+                        piper_models or (),
+                        auto_speakers,
+                        speaker_order,
+                    )
+                    if voice_id is None:
+                        async with engine_condition:
+                            active_renders[engine_name] -= 1
+                            engine_condition.notify_all()
+                        print(f"  skipping {engine_name}: no {unit.language} Piper model is installed")
+                        continue
                     result = None
                     completed = False
                     tripped = False
@@ -806,6 +882,7 @@ async def generate_audio(
                     "end_ms": int(unit.end_ms),
                     "window_ms": int(window_ms),
                     "engine": engine_name,
+                    "language": unit.language,
                     "voice": voice_id,
                     "speed": round(result["speed"], 4),
                     "renders": result["renders"],

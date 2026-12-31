@@ -46,7 +46,7 @@ for %%F in ("%SRT_DIR%\*.srt") do (
 
         python "%~dp0subtitle_to_audio.py" "%%~fF" ^
             --engine edge_tts ^
-			--voice en-US-GuyNeural ^
+            --auto-voice ^
             --gender male ^
             --format m4a ^
             --max-rate 10 ^

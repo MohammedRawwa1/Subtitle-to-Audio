@@ -41,6 +41,13 @@ def test_continuation_is_stitched():
     assert units[0].window_ms == 4000  # covers both cues, including the gap
 
 
+def test_language_change_breaks_cue_stitching():
+    cues = [cue(1, 0, 1000, "The story continues"), cue(2, 1000, 2000, "تكملة القصة")]
+    units = pc.build_units(cues, language_of=lambda item: "ar" if "تكملة" in item.text else "en")
+    assert groups(units) == [(1, 1), (2, 2)]
+    assert [unit.language for unit in units] == ["en", "ar"]
+
+
 def test_sentence_end_never_stitched():
     cues = [cue(1, 0, 1000, "Shields up."), cue(2, 1000, 2000, "Come about, now.")]
     assert groups(pc.build_units(cues)) == [(1, 1), (2, 2)]

@@ -166,14 +166,15 @@ def strip_speaker_label(text: str, label: str) -> str:
 class RenderUnit:
     """One spoken utterance: a single cue, or a stitched run of continuation cues."""
 
-    __slots__ = ("cues", "start_ms", "end_ms", "text", "speak", "speaker", "place_ms", "limit_ms")
+    __slots__ = ("cues", "start_ms", "end_ms", "text", "speak", "speaker", "language", "place_ms", "limit_ms")
 
-    def __init__(self, cues, start_ms, end_ms, text, speaker: str = "", speech: str = ""):
+    def __init__(self, cues, start_ms, end_ms, text, speaker: str = "", speech: str = "", language: str = None):
         self.cues = cues
         self.start_ms = start_ms
         self.end_ms = end_ms
         self.text = text
         self.speaker = speaker
+        self.language = language
         self.speak = speech if speech else text  # what gets spoken (may drop a "NAME:" tag)
         self.place_ms = start_ms
         self.limit_ms = None  # max audio length once the overlap policy is known
@@ -187,9 +188,11 @@ class RenderUnit:
         return len(self.cues) > 1
 
 
-def _can_stitch(unit: RenderUnit, cue) -> bool:
+def _can_stitch(unit: RenderUnit, cue, language: str = None) -> bool:
     """True when `cue` continues the sentence started by the current unit."""
     last = unit.cues[-1]
+    if unit.language != language:
+        return False
     if len(unit.cues) >= STITCH_MAX_CUES:
         return False
     gap = cue.start_ms - last.end_ms
@@ -206,18 +209,22 @@ def _can_stitch(unit: RenderUnit, cue) -> bool:
     return cue.text[:1].islower() or gap <= RAPID_CHAIN_GAP_MS
 
 
-def build_units(cues, stitch: bool = True, known_speakers: set | None = None, auto_speakers: bool = False):
+def build_units(
+    cues, stitch: bool = True, known_speakers: set | None = None, auto_speakers: bool = False, language_of=None
+):
     """Group cues into render units (one unit = one spoken utterance).
 
     Display text (``unit.text``) joins the normalized subtitle text; spoken
     text (``unit.speak``) joins each cue's speech form, so pronunciation
-    overrides apply without changing the subtitle text itself.
+    overrides apply without changing the subtitle text itself. When `language_of`
+    is supplied, cues in different languages are never stitched together.
     """
     units: list[RenderUnit] = []
     for cue in cues:
         speaker = speaker_of(cue.text, known_speakers, auto_speakers)
+        language = language_of(cue) if language_of else None
         spoken = _cue_speech(cue)
-        if units and stitch and _can_stitch(units[-1], cue):
+        if units and stitch and _can_stitch(units[-1], cue, language):
             unit = units[-1]
             unit.text = _join_cue_text(unit.text, cue.text)
             unit.speak = _join_cue_text(unit.speak, spoken)
@@ -232,6 +239,7 @@ def build_units(cues, stitch: bool = True, known_speakers: set | None = None, au
                 text=cue.text,
                 speaker=speaker,
                 speech=spoken,
+                language=language,
             )
         )
     for unit in units:

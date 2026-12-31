@@ -784,6 +784,9 @@ class TTSEngine:
     def resolve_voice(self, voice_hint: str = None, gender: str = None) -> str:
         return voice_hint or ""
 
+    def resolve_voice_for_language(self, voice_hint: str, gender: str, language: str) -> str:
+        return self.resolve_voice(voice_hint, gender)
+
     # --- rendering ---------------------------------------------------------
     def render(self, text: str, voice: str, speed: float, out_path: str) -> bool:
         """Render `text` at `speed` into `out_path`. May block; may be a coroutine."""
@@ -833,6 +836,9 @@ class EdgeEngine(TTSEngine):
         return max(12.0, EDGE_MS_PER_CHAR + EDGE_MS_PER_CHAR_SLOPE * (speed - 1.0))
 
     def resolve_voice(self, voice_hint: str = None, gender: str = None) -> str:
+        return self.resolve_voice_for_language(voice_hint, gender, self.language)
+
+    def resolve_voice_for_language(self, voice_hint: str, gender: str, language: str) -> str:
         # A piper model path is not an edge_tts voice: fall back to gender choice.
         if voice_hint:
             lowered = str(voice_hint).lower()
@@ -844,9 +850,9 @@ class EdgeEngine(TTSEngine):
                 voice_hint = None
         # Fallback protection: a hint for another language is ignored, and the
         # automatic choice stays inside the engine's own language.
-        if voice_hint and is_voice_compatible(voice_hint, self.language):
+        if voice_hint and is_voice_compatible(voice_hint, language):
             return voice_hint
-        return pick_auto_voice("", gender, language=self.language)
+        return pick_auto_voice("", gender, language=language)
 
     @staticmethod
     def _fmt(speed: float) -> str:
@@ -923,7 +929,10 @@ class PiperEngine(TTSEngine):
         return max(6.0, PIPER_MS_PER_CHAR * (self.base_speed / max(speed, 1e-6)) ** PIPER_LS_EXPONENT)
 
     def resolve_voice(self, voice_hint: str = None, gender: str = None) -> str:
-        if voice_hint and os.path.exists(voice_hint) and is_voice_compatible(voice_hint, self.language):
+        return self.resolve_voice_for_language(voice_hint, gender, self.language)
+
+    def resolve_voice_for_language(self, voice_hint: str, gender: str, language: str) -> str:
+        if voice_hint and os.path.exists(voice_hint) and is_voice_compatible(voice_hint, language):
             return os.path.abspath(voice_hint)
         return self.model
 
@@ -1022,20 +1031,23 @@ class Pyttsx3Engine(TTSEngine):
         return self._engine
 
     def resolve_voice(self, voice_hint: str = None, gender: str = None) -> str:
+        return self.resolve_voice_for_language(voice_hint, gender, self.language)
+
+    def resolve_voice_for_language(self, voice_hint: str, gender: str, language: str) -> str:
         wanted = (gender or "female").lower()
         try:
             engine = self._get_engine()
             voices = engine.getProperty("voices") or []
-            if self.language:
+            if language:
                 # Fallback protection: only a voice for this language is usable.
-                voices = [v for v in voices if is_voice_compatible(f"{v.name or ''} {v.id or ''}", self.language)]
+                voices = [v for v in voices if is_voice_compatible(f"{v.name or ''} {v.id or ''}", language)]
             for v in voices:
                 blob = f"{(v.name or '').lower()} {(v.id or '').lower()}"
                 if wanted == "male" and ("male" in blob or "david" in blob):
                     return v.id
                 if wanted == "female" and ("female" in blob or "zira" in blob):
                     return v.id
-            if self.language:
+            if language:
                 return voices[0].id if voices else ""
             all_voices = engine.getProperty("voices") or []
             return all_voices[0].id if all_voices else ""
